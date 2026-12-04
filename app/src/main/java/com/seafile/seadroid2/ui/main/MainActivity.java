@@ -136,6 +136,12 @@ public class MainActivity extends BaseActivity {
         checkOfflineRootAvailable();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        checkOfflineRootAvailable();
+    }
+
     private void resetOverflowIcon() {
         binding.toolbarActionbar.setOverflowIcon(AppCompatResources.getDrawable(this, R.drawable.icon_more_vertical_32_18));
     }
@@ -770,6 +776,9 @@ public class MainActivity extends BaseActivity {
      */
     private void checkOfflineRootAvailable() {
         if (isOfflineRootAvailable()) {
+            if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
+                offlineRootUnavailableDialog.dismiss();
+            }
             return;
         }
 
@@ -779,7 +788,11 @@ public class MainActivity extends BaseActivity {
     private boolean isOfflineRootAvailable() {
         String customDir = AppDataManager.getCustomStorageDir();
         if (!TextUtils.isEmpty(customDir)) {
-            return new File(customDir).exists();
+            if (!PermissionUtil.hasStoragePermission(this)) {
+                return false;
+            }
+            File file = new File(customDir);
+            return file.exists() && file.isDirectory() && file.canWrite();
         }
 
         // The default root lives under the selected storage volume.
@@ -789,7 +802,7 @@ public class MainActivity extends BaseActivity {
         }
 
         File parent = location.mediaPath.getParentFile();
-        return parent != null && parent.exists();
+        return parent != null && parent.exists() && parent.canWrite();
     }
 
     private void showOfflineRootUnavailableDialog() {

@@ -148,10 +148,15 @@ public class SettingsFragmentViewModel extends BaseViewModel {
                 }
 
                 try {
+                    // Try to clean files in the old cache directory if available
+                    try {
+                        StorageManager.getInstance().clearMedia();
+                    } catch (Exception e) {
+                        SafeLogs.e("clear old media dir failed: " + e.getMessage());
+                    }
+
                     // Delete all offline cache records
                     AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
-                    // Delete all files in the old cache directory
-                    StorageManager.getInstance().clearMedia();
 
                     AppDataManager.writeCustomStorageDir(newStoragePath);
                     StorageManager.resetInstance();

@@ -395,11 +395,18 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
     }
 
     private void moveTempFileAndMarkSuccess(@NonNull File tempFile, @NonNull File localFile) throws IOException {
+        if (isStop) {
+            java.nio.file.Files.deleteIfExists(tempFile.toPath());
+            return;
+        }
         Path path = java.nio.file.Files.move(tempFile.toPath(), localFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         boolean isSuccess = path.toFile().exists();
-        if (isSuccess) {
+        if (isSuccess && !isStop) {
             java.nio.file.Files.deleteIfExists(tempFile.toPath());
             updateToSuccess();
+        } else if (isStop) {
+            java.nio.file.Files.deleteIfExists(localFile.toPath());
+            java.nio.file.Files.deleteIfExists(tempFile.toPath());
         }
     }
 
@@ -421,6 +428,9 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
     }
 
     private void updateToSuccess() {
+        if (isStop) {
+            return;
+        }
         currentTransferModel.transferred_size = currentTransferModel.file_size;
         currentTransferModel.transfer_status = TransferStatus.SUCCEEDED;
         currentTransferModel.err_msg = TransferResult.TRANSMITTED.name();
@@ -428,7 +438,13 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
 
         if (currentTransferModel.save_to == SaveTo.DB) {
             FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
-            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            String currentMediaDir = com.seafile.seadroid2.framework.datastore.StorageManager.getInstance().getMediaDir().getAbsolutePath();
+            if (transferEntity != null && transferEntity.target_path != null && transferEntity.target_path.startsWith(currentMediaDir)) {
+                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            } else {
+                SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because target_path does not belong to current media dir: "
+                        + (transferEntity != null ? transferEntity.target_path : null));
+            }
         }
     }
 

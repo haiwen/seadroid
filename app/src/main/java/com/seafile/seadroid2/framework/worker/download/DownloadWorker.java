@@ -421,7 +421,10 @@ public class DownloadWorker extends BaseDownloadWorker {
 
         if (currentTransferModel.save_to == SaveTo.DB) {
             FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
-            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            String currentMediaDir = com.seafile.seadroid2.framework.datastore.StorageManager.getInstance().getMediaDir().getAbsolutePath();
+            if (transferEntity != null && transferEntity.target_path != null && transferEntity.target_path.startsWith(currentMediaDir)) {
+                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            }
         }
     }
 

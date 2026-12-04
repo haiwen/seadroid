@@ -562,6 +562,9 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * @param fileList
      */
     private void notifyAndroidGalleryDirectoryChange(Collection<File> fileList) {
+        if (fileList == null || fileList.isEmpty()) {
+            return;
+        }
 
         int count = 0;
         String[] list = new String[fileList.size()];
@@ -577,11 +580,21 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * remember to clear cache from database after called this method
      */
     public final void clearMedia() {
-        Collection<File> fileList = FileUtils.listFiles(getMediaDir(), null, true);
+        File mediaDir = getMediaDir();
+        if (mediaDir != null && mediaDir.exists() && mediaDir.isDirectory()) {
+            Collection<File> fileList = null;
+            try {
+                fileList = FileUtils.listFiles(mediaDir, null, true);
+            } catch (Exception e) {
+                Log.e(DEBUG_TAG, "clearMedia listFiles failed: " + e.getMessage());
+            }
 
-        FileUtils.deleteQuietly(getMediaDir());
+            FileUtils.deleteQuietly(mediaDir);
 
-        notifyAndroidGalleryDirectoryChange(fileList);
+            if (fileList != null) {
+                notifyAndroidGalleryDirectoryChange(fileList);
+            }
+        }
     }
 
     /**
@@ -589,15 +602,25 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * remember to clear cache from database after called this method
      */
     public final void clearAllCache() {
-        Collection<File> fileList = FileUtils.listFiles(getMediaDir(), null, true);
+        File mediaDir = getMediaDir();
+        if (mediaDir != null && mediaDir.exists() && mediaDir.isDirectory()) {
+            Collection<File> fileList = null;
+            try {
+                fileList = FileUtils.listFiles(mediaDir, null, true);
+            } catch (Exception e) {
+                Log.e(DEBUG_TAG, "clearAllCache listFiles failed: " + e.getMessage());
+            }
 
-        FileUtils.deleteQuietly(getMediaDir());
+            FileUtils.deleteQuietly(mediaDir);
+
+            if (fileList != null) {
+                notifyAndroidGalleryDirectoryChange(fileList);
+            }
+        }
         FileUtils.deleteQuietly(getTakeCameraDir());
         FileUtils.deleteQuietly(getGlideCacheDir());
         FileUtils.deleteQuietly(getJsonCacheDir());
         FileUtils.deleteQuietly(getTempDir());
-
-        notifyAndroidGalleryDirectoryChange(fileList);
     }
 
     /**
@@ -607,11 +630,20 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     public final void clearAccount(Account account) {
         String accDir = DataManager.getAccountMediaDir(account);
         File accountDir = new File(accDir);
-        Collection<File> fileList = FileUtils.listFiles(accountDir, null, true);
+        if (accountDir.exists() && accountDir.isDirectory()) {
+            Collection<File> fileList = null;
+            try {
+                fileList = FileUtils.listFiles(accountDir, null, true);
+            } catch (Exception e) {
+                Log.e(DEBUG_TAG, "clearAccount listFiles failed: " + e.getMessage());
+            }
 
-        FileUtils.deleteQuietly(accountDir);
+            FileUtils.deleteQuietly(accountDir);
 
-        notifyAndroidGalleryDirectoryChange(fileList);
+            if (fileList != null) {
+                notifyAndroidGalleryDirectoryChange(fileList);
+            }
+        }
     }
 
     /**
@@ -622,9 +654,13 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     public final long getUsedSpace() {
         File mediaDir = getMediaDir();
 
-        if (!mediaDir.exists()) return 0L;
+        if (mediaDir == null || !mediaDir.exists() || !mediaDir.isDirectory()) return 0L;
 
-        return FileUtils.sizeOfDirectory(mediaDir);
+        try {
+            return FileUtils.sizeOfDirectory(mediaDir);
+        } catch (Exception e) {
+            return 0L;
+        }
     }
 
     public static class Location {
