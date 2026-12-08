@@ -75,7 +75,6 @@ public class BottomSheetRenameWikiDialogFragment extends RequestBottomSheetDialo
             return;
         }
 
-        EditText editText = getDialogView().findViewById(R.id.edit_name);
         String newName = editText.getText().toString();
         newName = StringUtils.trimEnd(newName, " ");
 
@@ -86,7 +85,7 @@ public class BottomSheetRenameWikiDialogFragment extends RequestBottomSheetDialo
     protected void initView(LinearLayout containerView) {
         super.initView(containerView);
 
-        editText = containerView.findViewById(R.id.edit_publish_url);
+        editText = containerView.findViewById(R.id.edit_name);
 
         if (!TextUtils.isEmpty(wikiName)) {
             editText.setText(wikiName);
