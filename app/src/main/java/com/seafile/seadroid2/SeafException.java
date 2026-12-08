@@ -113,6 +113,7 @@ public class SeafException extends Exception {
     public static final SeafException USER_CANCELLED_EXCEPTION = new SeafException(2017, "The operation was canceled by the user");
     public static final SeafException READ_FILE_EXCEPTION = new SeafException(2018, "Read file failed");
     public static final SeafException NO_FILENAME_EXCEPTION = new SeafException(2019, "No filename given");
+    public static final SeafException REPO_EXISTS_EXCEPTION = new SeafException(2020, SeadroidApplication.getAppString(R.string.library_exists));
 
 
     //network

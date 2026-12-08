@@ -241,6 +241,12 @@ public class ExceptionUtils {
         return new SeafException(errorCode, bodyString);
     }
 
+    /**
+     * Detail the server returns when a library with the same name already exists. It is mapped to a
+     * localized message so the raw English detail is not shown to the user.
+     */
+    private static final String LIBRARY_NAME_EXISTS_DETAIL = "library name already exists";
+
     @NonNull
     private static SeafException parse400Body(String errorContent, String originalBodyString) {
 
@@ -268,6 +274,9 @@ public class ExceptionUtils {
                 return SeafException.BAD_REQUEST_EXCEPTION;
             }
 
+            if (!TextUtils.isEmpty(errorContent) && errorContent.toLowerCase().contains(LIBRARY_NAME_EXISTS_DETAIL)) {
+                return SeafException.REPO_EXISTS_EXCEPTION;
+            }
 
             return new SeafException(SeafException.HTTP_400_BAD_REQUEST, errorContent);
         }
