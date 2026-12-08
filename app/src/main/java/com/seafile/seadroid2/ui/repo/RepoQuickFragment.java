@@ -553,12 +553,10 @@ public class RepoQuickFragment extends BaseFragmentWithVM<RepoViewModel> {
 
         @Override
         public boolean onMenuItemSelected(@NonNull MenuItem menuItem) {
-
-            if (menuItem.getItemId() == R.id.menu_action_search) {
-                if (searchMenuItem != null && !searchMenuItem.isActionViewExpanded()) {
-                    searchMenuItem.expandActionView();
-                }
-            } else if (menuItem.getItemId() == R.id.menu_action_sort) {
+            // The search item needs no handling here: AppCompat expands a collapse-action-view
+            // item itself after dispatching the click. Expanding it here as well would invoke
+            // the expand listener twice and overwrite the cached menu visibility state.
+            if (menuItem.getItemId() == R.id.menu_action_sort) {
                 if (sortMenuItem != null && sortMenuItem.getActionView() != null) {
                     showCustomMenuView(sortMenuItem.getActionView());
                 }
@@ -583,6 +581,12 @@ public class RepoQuickFragment extends BaseFragmentWithVM<RepoViewModel> {
 
     public void onMenuItemExpand(Menu menu, MenuItem item) {
         if (menu == null) {
+            return;
+        }
+        if (item != null && item.isActionViewExpanded()) {
+            // The expand callback may be delivered again after the menu items have already
+            // been hidden. Only the first callback sees the resting state; caching again
+            // would store the hidden state and leave the toolbar empty after collapsing.
             return;
         }
         binding.stickyContainer.setVisibility(View.GONE);
