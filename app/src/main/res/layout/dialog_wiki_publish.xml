@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/til_publish_url"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        app:boxBackgroundMode="none"
+        app:hintEnabled="false">
+
+        <com.seafile.seadroid2.view.PrefixEditText
+            android:id="@+id/edit_publish_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top|start"
+            android:hint="@string/publish_wiki_custom_url"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:layout_gravity="start"
+            android:scrollHorizontally="false"
+            app:allowedCharacters="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
+            app:prefixTextColor="@color/deep_grey" />
+
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <TextView
+        android:id="@+id/tv_publish_tip"
+        style="@style/ListItemSubTitleStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="5"
+        android:padding="8dp"
+        android:text="@string/tip_publish_wiki_desc" />
+</LinearLayout>

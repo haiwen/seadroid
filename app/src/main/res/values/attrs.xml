@@ -68,6 +68,12 @@
         <attr name="max_height" format="dimension" />
     </declare-styleable>
 
+    <declare-styleable name="PrefixEditText">
+        <attr name="fixedPrefix" format="string" />
+        <attr name="allowedCharacters" format="string" />
+        <attr name="prefixTextColor" format="color" />
+    </declare-styleable>
+
     <declare-styleable name="GravitySnapRecyclerView">
         <attr name="snapGravity" format="enum">
             <enum name="start" value="0" />

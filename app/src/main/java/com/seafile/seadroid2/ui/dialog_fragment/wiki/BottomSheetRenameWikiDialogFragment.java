@@ -3,12 +3,15 @@ package com.seafile.seadroid2.ui.dialog_fragment.wiki;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
+import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.Observer;
 
+import com.blankj.utilcode.util.KeyboardUtils;
 import com.blankj.utilcode.util.NetworkUtils;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.SeafException;
@@ -16,9 +19,11 @@ import com.seafile.seadroid2.framework.util.StringUtils;
 import com.seafile.seadroid2.framework.util.Toasts;
 import com.seafile.seadroid2.ui.base.fragment.RequestBottomSheetDialogFragmentWithVM;
 import com.seafile.seadroid2.ui.wiki.WikiViewModel;
+import com.seafile.seadroid2.view.PrefixEditText;
 
 public class BottomSheetRenameWikiDialogFragment extends RequestBottomSheetDialogFragmentWithVM<WikiViewModel> {
     private String wikiId, wikiName;
+    private EditText editText;
 
     public static BottomSheetRenameWikiDialogFragment newInstance(String wikiId, String wikiName) {
         BottomSheetRenameWikiDialogFragment fragment = new BottomSheetRenameWikiDialogFragment();
@@ -81,11 +86,38 @@ public class BottomSheetRenameWikiDialogFragment extends RequestBottomSheetDialo
     protected void initView(LinearLayout containerView) {
         super.initView(containerView);
 
-        EditText editText = getEditText();
+        editText = containerView.findViewById(R.id.edit_publish_url);
+
         if (!TextUtils.isEmpty(wikiName)) {
             editText.setText(wikiName);
             editText.setSelection(wikiName.length());
         }
+    }
+
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+
+        // Hold the view in a local variable, the field is cleared in onDestroyView while the
+        // callback below may still be pending.
+
+        final EditText target = editText;
+        if (target == null) {
+            return;
+        }
+
+        target.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!target.isAttachedToWindow()) {
+                    // The dialog was dismissed before the delay expired.
+                    return;
+                }
+                target.requestFocus();
+                KeyboardUtils.showSoftInput(target);
+            }
+        }, IME_SHOW_DELAY_MS);
     }
 
     @Override
@@ -110,24 +142,20 @@ public class BottomSheetRenameWikiDialogFragment extends RequestBottomSheetDialo
         getViewModel().getRefreshLiveData().observe(this, new Observer<Boolean>() {
             @Override
             public void onChanged(Boolean aBoolean) {
-                getEditText().setEnabled(!aBoolean);
-                showLoading(aBoolean);
+                boolean loading = Boolean.TRUE.equals(aBoolean);
+                if (editText != null) {
+                    editText.setEnabled(!loading);
+                }
+                showLoading(loading);
             }
         });
     }
 
-    EditText editText;
-
-    public EditText getEditText() {
-        if (editText != null) {
-            return editText;
-        }
-        editText = getDialogView().findViewById(R.id.edit_name);
-        return editText;
-    }
 
     private boolean checkData() {
-        EditText editText = getEditText();
+        if (editText == null) {
+            return false;
+        }
         Editable editable = editText.getText();
         if (editable == null || TextUtils.isEmpty(editable.toString())) {
             return false;
