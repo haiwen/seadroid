@@ -130,7 +130,7 @@ public class BottomSheetNewDirFileDialogFragment extends RequestBottomSheetDialo
                 editText.requestFocus();
                 KeyboardUtils.showSoftInput(editText);
             }
-        }, 200);
+        }, IME_SHOW_DELAY_MS);
     }
 
     @Override

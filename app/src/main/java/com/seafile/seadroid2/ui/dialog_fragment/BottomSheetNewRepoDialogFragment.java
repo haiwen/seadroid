@@ -76,7 +76,7 @@ public class BottomSheetNewRepoDialogFragment extends RequestBottomSheetDialogFr
                 editText.requestFocus();
                 KeyboardUtils.showSoftInput(editText);
             }
-        }, 200);
+        }, IME_SHOW_DELAY_MS);
     }
 
     public void initViewModel() {

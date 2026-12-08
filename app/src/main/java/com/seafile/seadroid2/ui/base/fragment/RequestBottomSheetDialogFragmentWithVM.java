@@ -31,6 +31,12 @@ import com.seafile.seadroid2.ui.dialog_fragment.listener.OnRefreshDataListener;
 import java.util.List;
 
 public abstract class RequestBottomSheetDialogFragmentWithVM<VM extends BaseViewModel> extends BaseBottomSheetDialogFragmentWithVM<VM> {
+    /**
+     * Delay before the IME is shown. The bottom sheet has to finish its enter animation first,
+     * otherwise the keyboard slides in on top of a dialog that is still appearing.
+     */
+    public final long IME_SHOW_DELAY_MS = 200;
+
     // Use this instance of the interface to deliver action events
     private OnRefreshDataListener mListener;
 

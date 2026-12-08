@@ -6,6 +6,7 @@ This document applies to the entire Seafile Android client repository. If a subd
 
 - Read relevant implementations, callers, and tests before making modifications; base decisions on the current source code, Gradle configurations, and CI, rather than blindly following potentially outdated README instructions.
 - Keep changes focused; do not opportunistically migrate architectures, upgrade dependencies, format unrelated files, or bump version numbers.
+- Minimize the change surface: modify only what the task requires. Extending into adjacent code, or refactoring, renaming, or reformatting outside the required scope, needs an explicit request.
 - Check workspace status first to preserve any existing user modifications; do not commit, push, or execute destructive Git operations without explicit instructions.
 - Briefly describe changes, tests actually performed, and results upon delivery; clearly state unrun or environment-blocked verifications without claiming they passed.
 
@@ -137,7 +138,9 @@ The following commands are executed from the repository root and require satisfy
 
 - Place user-visible text into string resources; default `res/values/strings.xml` serves as the English source text; existing Transifex configuration is in `.tx/config`.
 - Preserve resource keys, format placeholders, plural forms, and `translatable="false"` flags; preference keys and default values in `donottranslate_prefs.xml` are not standard translatable strings.
-- Do not bulk-rewrite all language files for a single string change; maintain only translations relevant to the task and follow the established Transifex workflow.
+- Never edit translated language files (`res/values-<lang>/strings.xml`, e.g. `values-zh-rCN/strings.xml`) and never hand-write a translation yourself. These files are produced from Transifex — `.tx/config` defines `source_file = res/values/strings.xml` and `file_filter = res/values-<lang>/strings.xml` — so local edits are overwritten on the next `tx pull` and must go through the Transifex workflow instead.
+- When adding or changing a string, update only `res/values/strings.xml`; other languages fall back to the English source until the translation is synced from Transifex. Do not work around a missing translation by editing language files.
+- Only language files are restricted; other localized resources are ordinary resources and may be edited normally, for example `values-de/styles.xml`, `values-night/colors.xml`, or qualifier-specific dimens, arrays, and layout resources.
 - When modifying layouts, colors, or themes, check dark mode, `layout-sw600dp`, and debug overrides; icon font JSON mappings and TTF files must be maintained together.
 
 ## Native and Motion Photos
