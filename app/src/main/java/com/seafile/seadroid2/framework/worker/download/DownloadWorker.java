@@ -22,6 +22,7 @@ import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
 import com.seafile.seadroid2.framework.crypto.SecurePasswordManager;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.datastore.sp.SettingsManager;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.EncKeyCacheEntity;
@@ -421,10 +422,10 @@ public class DownloadWorker extends BaseDownloadWorker {
 
         if (currentTransferModel.save_to == SaveTo.DB) {
             FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
-            String currentMediaDir = com.seafile.seadroid2.framework.datastore.StorageManager.getInstance().getMediaDir().getAbsolutePath();
-            if (transferEntity != null && transferEntity.target_path != null && transferEntity.target_path.startsWith(currentMediaDir)) {
-                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
-            }
+            // Segment-safe ownership check under the shared cache-root barrier, instead of the
+            // prefix match that also accepted sibling directories such as /x/Seafile-old.
+            OfflineCacheRepository.getInstance().commitRecord(transferEntity,
+                    OfflineCacheRepository.getInstance().currentGeneration());
         }
     }
 

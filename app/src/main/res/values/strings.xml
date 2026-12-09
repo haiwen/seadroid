@@ -701,7 +701,7 @@
     <string name="offline_root_new_root_unusable">The app cannot use this directory because a file named "Seafile" is in the way. Please choose a different one.</string>
     <string name="offline_root_switch_success">Cache directory changed</string>
     <string name="offline_root_switch_failed">Failed to change the cache directory</string>
-    <string name="offline_root_switch_partial">Cache directory changed, but the old directory could not be fully cleaned and will be retried later</string>
+    <string name="offline_root_switch_partial">Cache directory changed, but files in the old directory could not be fully deleted. You can remove them manually.</string>
     <string name="offline_root_switch_confirm_title">Change cache directory</string>
     <string name="offline_root_switch_confirm_message">All offline files and cache records on this device will be deleted. You need to download them again. Change anyway?</string>
     <string name="offline_root_unavailable_title">Offline files unavailable</string>

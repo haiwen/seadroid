@@ -64,9 +64,12 @@ public class DataManager {
 
         String p = getAccountDir(account);
 
-        String path = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File mediaDir = StorageManager.getInstance().getMediaDir();
+        if (mediaDir == null || p == null) {
+            return null;
+        }
 
-        return Utils.pathJoin(path, p);
+        return Utils.pathJoin(mediaDir.getAbsolutePath(), p);
     }
 
     private static String getAccountDir(Account account) {
@@ -120,17 +123,30 @@ public class DataManager {
      * file is downloaded, it's placed in its repo, with its full path.
      */
     public static File getLocalFileCachePath(Account account, String repoId, String repoName, String path) throws RuntimeException {
+        File localFile = resolveLocalFileCachePath(account, repoId, repoName, path);
+
+        File parentDir = localFile.getParentFile();
+        if (parentDir != null && !parentDir.exists()) {
+            parentDir.mkdirs();
+        }
+
+        return localFile;
+    }
+
+    /**
+     * Same as {@link #getLocalFileCachePath(Account, String, String, String)} but never creates
+     * anything on disk.
+     * <p>
+     * Callers that hold the cache-root barrier use this one, so resolving a destination cannot
+     * resurrect a directory the switch is about to delete.
+     */
+    public static File resolveLocalFileCachePath(Account account, String repoId, String repoName, String path) throws RuntimeException {
         String filePath = getLocalRepoDir(account, repoId, repoName).getAbsolutePath();
 
         String localPath = Utils.pathJoin(filePath, path);
 
         //build valid file path and name
         localPath = com.seafile.seadroid2.framework.util.FileUtils.buildValidFilePathName(localPath);
-
-        File parentDir = new File(Utils.getParentPath(localPath));
-        if (!parentDir.exists()) {
-            parentDir.mkdirs();
-        }
 
         return new File(localPath);
     }

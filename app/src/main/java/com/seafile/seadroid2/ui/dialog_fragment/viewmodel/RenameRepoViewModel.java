@@ -11,6 +11,7 @@ import com.seafile.seadroid2.SeafException;
 import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
@@ -129,6 +130,11 @@ public class RenameRepoViewModel extends BaseViewModel {
                         String parentPath = Utils.getParentPath(oldFolderFullPath);
                         String newFolderFullPath = Utils.pathJoin(parentPath, newName);
 
+                        // Renaming the local tree and rewriting every affected record is one step
+                        // against the cache-root barrier: a switch must not land between them.
+                        long generation = OfflineCacheRepository.getInstance().currentGeneration();
+                        OfflineCacheRepository.getInstance().runInBarrier(generation, () -> {
+
                         File srcFile = DataManager.getLocalFileCachePath(account, repoId, repoName, oldFolderFullPath);
                         File dstFile = DataManager.getLocalFileCachePath(account, repoId, repoName, newFolderFullPath);
                         Path srcPath = srcFile.toPath();
@@ -193,6 +199,7 @@ public class RenameRepoViewModel extends BaseViewModel {
                             }
                         }
 
+                        });
 
                         emitter.onSuccess(result);
                     }
@@ -257,9 +264,18 @@ public class RenameRepoViewModel extends BaseViewModel {
 
                         //no update "dirents" db here. because dirent list on the page will refresh automatically.
 
-                        //update "file_cache_status" db here.
-                        List<FileCacheStatusEntity> cacheList = AppDatabase.getInstance().fileCacheStatusDAO().getByTargetPathSync(account.getSignature(), srcFile.getAbsolutePath());
-                        if (CollectionUtils.isNotEmpty(cacheList)) {
+                        //update "file_cache_status" db here, under the cache-root barrier: the file
+                        //has just been renamed on disk and the record must follow it atomically.
+                        long generation = OfflineCacheRepository.getInstance().currentGeneration();
+                        File srcFileFinal = srcFile;
+                        File dstFileFinal = dstFile;
+                        String newFullPathFinal = newFullPath;
+                        OfflineCacheRepository.getInstance().runInBarrier(generation, () -> {
+                            List<FileCacheStatusEntity> cacheList = AppDatabase.getInstance().fileCacheStatusDAO().getByTargetPathSync(account.getSignature(), srcFileFinal.getAbsolutePath());
+                            if (CollectionUtils.isEmpty(cacheList)) {
+                                return;
+                            }
+
                             FileCacheStatusEntity cacheEntity = cacheList.get(0);
 
                             //delete
@@ -268,13 +284,13 @@ public class RenameRepoViewModel extends BaseViewModel {
                             //insert
                             cacheEntity.modified_at = System.currentTimeMillis();
                             cacheEntity.file_name = newName;
-                            cacheEntity.target_path = dstFile.getAbsolutePath();
-                            cacheEntity.full_path = newFullPath;
-                            cacheEntity.file_format = FileUtils.getFileExtension(dstFile);
+                            cacheEntity.target_path = dstFileFinal.getAbsolutePath();
+                            cacheEntity.full_path = newFullPathFinal;
+                            cacheEntity.file_format = FileUtils.getFileExtension(dstFileFinal);
                             cacheEntity.mime_type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(cacheEntity.file_format);
                             cacheEntity.uid = cacheEntity.genUID();
                             AppDatabase.getInstance().fileCacheStatusDAO().insert(cacheEntity);
-                        }
+                        });
 
                         emitter.onSuccess(fileCreateModel);
                     }

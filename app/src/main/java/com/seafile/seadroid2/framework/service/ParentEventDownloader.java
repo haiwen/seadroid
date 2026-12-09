@@ -14,8 +14,8 @@ import com.seafile.seadroid2.enums.SaveTo;
 import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.datastore.StorageManager;
-import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.util.ExceptionUtils;
@@ -31,7 +31,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Path;
 
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -359,8 +358,17 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
                 throw SeafException.NETWORK_EXCEPTION;
             }
 
-            File localFile = DataManager.getLocalFileCachePath(account, currentTransferModel.repo_id,
-                    currentTransferModel.repo_name, currentTransferModel.full_path);
+            // Resolved inside the barrier: creating the destination directory here would otherwise
+            // resurrect a root the switch has just deleted.
+            File localFile = OfflineCacheRepository.getInstance().prepareLocalCachePath(offlineRootGeneration,
+                    account, currentTransferModel.repo_id, currentTransferModel.repo_name,
+                    currentTransferModel.full_path);
+            if (localFile == null) {
+                SafeLogs.d(TAG, "download()", "cache root changed before the download started, skipping "
+                        + currentTransferModel.full_path);
+                throw SeafException.USER_CANCELLED_EXCEPTION;
+            }
+
             long fileSize = resolveDownloadSize(responseBody, localFile);
 
             File tempFile = DataManager.createTempFile();
@@ -412,12 +420,16 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
             java.nio.file.Files.deleteIfExists(tempFile.toPath());
             return;
         }
-        Path path = java.nio.file.Files.move(tempFile.toPath(), localFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        boolean isSuccess = path.toFile().exists();
+
+        // The move happens inside the cache-root barrier: resolving the destination earlier does
+        // not mean the root is still the same one now.
+        boolean isSuccess = OfflineCacheRepository.getInstance().commitFile(offlineRootGeneration, tempFile, localFile);
         if (isSuccess && !isStop) {
             java.nio.file.Files.deleteIfExists(tempFile.toPath());
             updateToSuccess();
-        } else if (isStop) {
+        } else if (isStop || !isSuccess) {
+            // A failed move means the cache root switched under us: drop the partial file instead
+            // of leaving it in a directory that is already gone or about to be cleaned.
             java.nio.file.Files.deleteIfExists(localFile.toPath());
             java.nio.file.Files.deleteIfExists(tempFile.toPath());
         }
@@ -460,22 +472,7 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
 
         // Committing must be atomic with respect to a cache-directory switch, otherwise this
         // record can be inserted after the switch already cleared the table and the files.
-        if (offlineRootGeneration != offlineRootGuard.currentGeneration()) {
-            SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because the cache root changed while downloading: "
-                    + transferEntity.target_path);
-            return;
-        }
-
-        StorageManager.SwitchGuard.commit(offlineRootGuard, offlineRootGeneration, () -> {
-            String currentMediaDir = StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath();
-            if (!StorageManager.isPathInside(transferEntity.target_path, StorageManager.getInstance().getConfiguredMediaRoot())) {
-                SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because target_path does not belong to current media root: "
-                        + transferEntity.target_path + ", current: " + currentMediaDir);
-                return;
-            }
-
-            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
-        });
+        OfflineCacheRepository.getInstance().commitRecord(transferEntity, offlineRootGeneration);
     }
 
 

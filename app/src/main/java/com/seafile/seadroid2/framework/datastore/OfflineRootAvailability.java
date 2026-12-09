@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 
@@ -16,6 +17,8 @@ import com.seafile.seadroid2.bus.BusHelper;
 import com.seafile.seadroid2.framework.datastore.sp.AppDataManager;
 import com.seafile.seadroid2.framework.util.PermissionUtil;
 import com.seafile.seadroid2.framework.util.SLogs;
+
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Application-wide state of the offline cache root.
@@ -43,6 +46,14 @@ public final class OfflineRootAvailability {
     private static final String TAG = "OfflineRootAvailability";
 
     private static final MutableLiveData<Boolean> UNAVAILABLE = new MutableLiveData<>(false);
+
+    /**
+     * Ticket of the most recent refresh. A result that no longer matches it is stale and must not
+     * be published, no matter which thread computed it.
+     */
+    private static final AtomicLong REFRESH_SEQUENCE = new AtomicLong();
+
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
     private static boolean receiverRegistered = false;
 
@@ -104,18 +115,36 @@ public final class OfflineRootAvailability {
      * to the foreground, a storage permission being granted, or the cache directory being switched.
      */
     public static void refresh(@Nullable Context context) {
+        // Every refresh takes a ticket before it evaluates anything. Publishing only when the
+        // ticket is still the newest one keeps a slow, queued evaluation from overwriting a newer
+        // result: otherwise a "available" computed on a worker thread could arrive after the main
+        // thread already handled an unmount, and would silently close the prompt.
+        final long ticket = REFRESH_SEQUENCE.incrementAndGet();
         boolean unavailable = !isOfflineRootAvailable(context);
 
-        if (Boolean.valueOf(unavailable).equals(UNAVAILABLE.getValue())) {
-            return;
-        }
+        publish(ticket, unavailable);
+    }
+
+    private static void publish(long ticket, boolean unavailable) {
+        Runnable publish = () -> {
+            if (ticket != REFRESH_SEQUENCE.get()) {
+                // A newer refresh already decided; this result is stale.
+                return;
+            }
+
+            if (Boolean.valueOf(unavailable).equals(UNAVAILABLE.getValue())) {
+                return;
+            }
+
+            UNAVAILABLE.setValue(unavailable);
+        };
 
         // Activities consult the value synchronously while resuming, so publish it right away when
         // we are already on the main thread.
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            UNAVAILABLE.setValue(unavailable);
+            publish.run();
         } else {
-            UNAVAILABLE.postValue(unavailable);
+            MAIN_HANDLER.post(publish);
         }
     }
 

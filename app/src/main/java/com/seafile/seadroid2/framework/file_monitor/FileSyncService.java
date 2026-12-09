@@ -69,6 +69,15 @@ public class FileSyncService extends Service {
     private final Handler mainThreadHandler = new Handler(Looper.getMainLooper());
 
     /**
+     * Set between the start and the completion of a cache-root switch.
+     * <p>
+     * While a switch is in progress the old root is being deleted and the new one is not configured
+     * yet, so every restart entry point must stay quiet. Without this flag an asynchronous start-up
+     * scan could recreate a monitor on the old path after the switch had already stopped monitoring.
+     */
+    private volatile boolean offlineRootSwitching = false;
+
+    /**
      * Stops file monitoring before the cache path is switched, and re-initializes
      * monitoring for the new path after the switch completes.
      */
@@ -76,11 +85,13 @@ public class FileSyncService extends Service {
         @Override
         public void onChanged(String action) {
             if (BusHelper.ACTION_OFFLINE_ROOT_SWITCH_START.equals(action)) {
+                offlineRootSwitching = true;
                 stopFolderMonitor();
             } else if (BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE.equals(action)) {
                 IGNORE_PATHS.clear();
                 initIgnorePath();
                 TEMP_FILE_DIR = StorageManager.getInstance().getTempDir().getAbsolutePath();
+                offlineRootSwitching = false;
                 restartFolderMonitor();
             }
         }
@@ -243,6 +254,8 @@ public class FileSyncService extends Service {
             @Override
             public void run() {
                 //start local path and app cache path listener
+                // A scan that started before a switch may finish after it: restartFolderMonitor()
+                // is the single gate that keeps that late callback from resurrecting the old path.
                 restartFolderMonitor();
             }
         }, mainThreadExecutor);
@@ -292,6 +305,13 @@ public class FileSyncService extends Service {
 
 
     public void restartFolderMonitor() {
+        if (offlineRootSwitching) {
+            // The switch itself restarts monitoring once the new root is configured; restarting
+            // now would bind the observer to a directory that is being deleted.
+            SLogs.d(TAG, "restartFolderMonitor()", "skipped, the cache root is being switched");
+            return;
+        }
+
         startFolderMonitor();
     }
 

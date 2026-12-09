@@ -17,6 +17,7 @@ import com.seafile.seadroid2.enums.FeatureDataSource;
 import com.seafile.seadroid2.enums.SaveTo;
 import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.FileBackupStatusEntity;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
@@ -160,11 +161,19 @@ public abstract class BaseUploadWorker extends TransferWorker {
     private Object noticeAttempt;
     private long noticeSequence;
 
+    /**
+     * Cache-root generation captured when this upload starts. Only the auto-upload of a modified
+     * cached file produces an offline cache record, and that record must not outlive the root it
+     * was produced in.
+     */
+    private long offlineRootGeneration = OfflineCacheRepository.getInstance().currentGeneration();
+
     public void transfer(Account account, TransferModel transferModel) throws SeafException {
         noticeAttempt = noticeFile(transferModel);
         noticeSequence = 0;
         boolean success = false;
         try {
+            offlineRootGeneration = OfflineCacheRepository.getInstance().currentGeneration();
             currentTransferModel = CloneUtils.deepClone(transferModel, TransferModel.class);
             SafeLogs.d(TAG, "transfer start, model:");
             SafeLogs.d(TAG, currentTransferModel.toString());
@@ -426,10 +435,11 @@ public abstract class BaseUploadWorker extends TransferWorker {
         if (currentTransferModel.save_to == SaveTo.DB) {
             if (currentTransferModel.data_source == FeatureDataSource.AUTO_UPDATE_LOCAL_FILE) {
                 FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromUpload(currentTransferModel, fileId);
-                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
 
-                //
-                AppDatabase.getInstance().direntDao().updateFileIdByPath(transferEntity.repo_id, transferEntity.full_path, fileId);
+                // Shares the cache-root barrier with the event-based uploader and the downloaders,
+                // so a switch that already cleared the table cannot be followed by this record.
+                OfflineCacheRepository.getInstance()
+                        .commitUploadedRecord(transferEntity, offlineRootGeneration, fileId);
             } else {
                 FileBackupStatusEntity transferEntity = FileBackupStatusEntity.convertTransferModel2This(currentTransferModel, fileId);
                 AppDatabase.getInstance().fileTransferDAO().insert(transferEntity);

@@ -2,6 +2,7 @@ package com.seafile.seadroid2.ui.base;
 
 import android.app.Dialog;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
@@ -9,6 +10,8 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
@@ -23,13 +26,16 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.Observer;
-import androidx.webkit.internal.ApiFeature;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.framework.datastore.OfflineRootAvailability;
+import com.seafile.seadroid2.framework.datastore.OfflineRootSwitcher;
 import com.seafile.seadroid2.framework.util.SLogs;
-import com.seafile.seadroid2.ui.main.MainActivity;
+import com.seafile.seadroid2.framework.util.Toasts;
+import com.seafile.seadroid2.ui.selector.folder_selector.FolderSelectorActivity;
+
+import java.util.ArrayList;
 
 /**
  * A base activity that handles common functionality in the app. This includes Action Bar tweaks.
@@ -91,6 +97,26 @@ public class BaseActivity extends AppCompatActivity {
     };
 
     /**
+     * Launcher for the cache-directory picker opened by the recovery prompt.
+     * <p>
+     * The prompt used to route through {@code MainActivity} with {@code CLEAR_TOP}, which ended
+     * every activity above it - including an editor with unsaved changes - just to reach the
+     * settings tab. Picking the directory right here keeps the back stack intact.
+     */
+    private ActivityResultLauncher<Intent> offlineRootPickerLauncher;
+
+    /**
+     * Whether this activity is currently able to ask for a new cache directory.
+     * <p>
+     * Activities that only host the prompt - the picker itself, most importantly - override this
+     * and return {@code false}: showing the same dialog on top of the picker hides the very folders
+     * the user has to choose from, and its only forward action would leave the picker.
+     */
+    protected boolean canSelectOfflineRootHere() {
+        return true;
+    }
+
+    /**
      * Shows the "offline root unavailable" prompt on this activity when it is needed and this
      * activity is the one the user is looking at.
      * <p>
@@ -115,6 +141,12 @@ public class BaseActivity extends AppCompatActivity {
             return;
         }
 
+        if (!canSelectOfflineRootHere()) {
+            // The user is already in the middle of choosing a new location; a prompt here would
+            // cover the picker and could only be dismissed by leaving it.
+            return;
+        }
+
         if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
             return;
         }
@@ -129,7 +161,11 @@ public class BaseActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void dismissOfflineRootUnavailableDialog() {
+    /**
+     * Closes the prompt if it is on screen. Subclasses that host their own way of choosing a
+     * location call this before leaving, so the prompt does not outlive the question it asks.
+     */
+    protected void dismissOfflineRootUnavailableDialog() {
         try {
             if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
                 offlineRootUnavailableDialog.dismiss();
@@ -142,13 +178,56 @@ public class BaseActivity extends AppCompatActivity {
     }
 
     /**
-     * Sends the user to the place where a new cache directory can be picked.
+     * Lets the user pick a new cache directory without leaving this activity.
      * <p>
-     * Activities that host the settings themselves override this; everything else is routed to
-     * {@code MainActivity}, which opens its settings tab.
+     * Any activity can host the picker, so the recovery flow no longer has to travel through
+     * {@code MainActivity}: the user's current screen - an editor, a preview - stays on the back
+     * stack and their state survives.
      */
     protected void selectOfflineRoot() {
-        MainActivity.startOfflineRootSettings(this);
+        if (offlineRootPickerLauncher == null) {
+            offlineRootPickerLauncher = registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(), result -> {
+                        if (result.getResultCode() != RESULT_OK || result.getData() == null) {
+                            return;
+                        }
+
+                        ArrayList<String> paths = result.getData()
+                                .getStringArrayListExtra(FolderSelectorActivity.FOLDER_SELECTED_PATHS);
+                        if (paths == null || paths.isEmpty()) {
+                            return;
+                        }
+
+                        String path = paths.get(0);
+                        boolean started = OfflineRootSwitcher.switchTo(this, path, new OfflineRootSwitcher.Callback() {
+                            @Override
+                            public void onStarted() {
+                                showLoadingDialog(true);
+                            }
+
+                            @Override
+                            public void onFinished(@NonNull OfflineRootSwitcher.Result switchResult) {
+                                showLoadingDialog(false);
+                                if (switchResult == OfflineRootSwitcher.Result.FAILED) {
+                                    Toasts.show(R.string.offline_root_switch_failed);
+                                }
+                                // On success the availability observer closes this prompt by itself.
+                            }
+                        });
+
+                        if (!started) {
+                            // The rejection was already reported; nothing changed.
+                            return;
+                        }
+
+                        dismissOfflineRootUnavailableDialog();
+                    });
+        }
+
+        Intent intent = new Intent(this, FolderSelectorActivity.class);
+        intent.putExtra(FolderSelectorActivity.PARAM_SELECTOR_MAX_COUNT, 1);
+        intent.putExtra(FolderSelectorActivity.PARAM_SELECTOR_MODE, FolderSelectorActivity.MODE_OFFLINE_ROOT);
+        offlineRootPickerLauncher.launch(intent);
     }
 
     public void initToolbar() {

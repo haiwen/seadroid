@@ -9,7 +9,7 @@ import com.seafile.seadroid2.SeafException;
 import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.datastore.DataManager;
-import com.seafile.seadroid2.framework.db.AppDatabase;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpManager;
@@ -177,7 +177,11 @@ public class FileViewModel extends BaseViewModel {
                 entity.modified_at = entity.created_at;
 
                 entity.uid = entity.genUID();
-                AppDatabase.getInstance().fileCacheStatusDAO().insert(entity);
+
+                // Shares the cache-root barrier with the transfer paths: a switch that already
+                // cleared the table must not be followed by this record.
+                OfflineCacheRepository.getInstance().commitRecord(entity,
+                        OfflineCacheRepository.getInstance().currentGeneration());
 
                 emitter.onSuccess(true);
             }

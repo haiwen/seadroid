@@ -152,19 +152,6 @@ public class MainActivity extends BaseActivity {
         selectNavigationItem(navItemId);
     }
 
-    /**
-     * Opens this activity on the settings tab, where a new cache directory can be picked.
-     * <p>
-     * Used by every activity that has no settings of its own when it needs to answer the
-     * "offline root unavailable" prompt.
-     */
-    public static void startOfflineRootSettings(Context context) {
-        Intent intent = new Intent(context, MainActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        intent.putExtra(EXTRA_NAV_ITEM_ID, R.id.tabs_settings);
-        context.startActivity(intent);
-    }
-
     private void resetOverflowIcon() {
         binding.toolbarActionbar.setOverflowIcon(AppCompatResources.getDrawable(this, R.drawable.icon_more_vertical_32_18));
     }
@@ -757,10 +744,11 @@ public class MainActivity extends BaseActivity {
 
     /**
      * This activity hosts its own settings tab, so the "Select" action of the offline root prompt
-     * lands here instead of starting a second {@code MainActivity}.
+     * switches to it instead of opening a picker over whatever the user was doing here.
      */
     @Override
     protected void selectOfflineRoot() {
+        dismissOfflineRootUnavailableDialog();
         selectNavigationItem(R.id.tabs_settings);
     }
 

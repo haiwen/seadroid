@@ -9,8 +9,7 @@ import androidx.annotation.Nullable;
 
 import com.blankj.utilcode.util.FileUtils;
 import com.seafile.seadroid2.account.Account;
-import com.seafile.seadroid2.framework.datastore.DataManager;
-import com.seafile.seadroid2.framework.db.AppDatabase;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.dirents.DirentFileModel;
@@ -48,6 +47,11 @@ public class OpenDocumentWriter {
         if (signal != null) {
             signal.throwIfCanceled();
         }
+
+        // Captured before the upload starts: the local file is placed and recorded only while the
+        // cache root this write belongs to is still the active one.
+        long generation = OfflineCacheRepository.getInstance().currentGeneration();
+
         boolean isExists = false;
         String uploadUrl;
         try {
@@ -147,9 +151,10 @@ public class OpenDocumentWriter {
             }
             try (okhttp3.Response response = uploadResponse) {
                 if (response.isSuccessful()) {
-                    File localFile = DataManager.getLocalFileCachePath(account, repoId, repoName, fullPath);
-                    Path path = Files.move(tempFile.toPath(), localFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    boolean isSuccess = path.toFile().exists();
+                    File localFile = OfflineCacheRepository.getInstance().resolveLocalCachePath(
+                            generation, account, repoId, repoName, fullPath);
+                    boolean isSuccess = OfflineCacheRepository.getInstance()
+                            .commitFile(generation, tempFile, localFile);
                     SLogs.d(TAG, "is move success? " + isSuccess);
 
                     try (ResponseBody body = response.body()) {
@@ -162,7 +167,9 @@ public class OpenDocumentWriter {
                             } else {
                                 SLogs.d(TAG, "Upload successful", "fileId：" + resStr, "targetPath: " + fullPath);
                                 String fileId = resStr.replace("\"", "");
-                                saveIntoLocalDb(account, repoId, repoName, fullPath, localFile, fileId);
+                                if (localFile != null && isSuccess) {
+                                    saveIntoLocalDb(generation, account, repoId, repoName, fullPath, localFile, fileId);
+                                }
                             }
                         } else {
                             // if the returned data is abnormal due to some reason,
@@ -197,7 +204,7 @@ public class OpenDocumentWriter {
     }
 
 
-    private static void saveIntoLocalDb(Account account, String repoId, String repoName, String fullPath, File destinationFile, String fileId) {
+    private static void saveIntoLocalDb(long generation, Account account, String repoId, String repoName, String fullPath, File destinationFile, String fileId) {
         FileCacheStatusEntity cache = new FileCacheStatusEntity();
         cache.v = 2;//new version
         cache.repo_id = repoId;
@@ -216,7 +223,8 @@ public class OpenDocumentWriter {
         cache.mime_type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(cache.file_format);
         cache.uid = cache.genUID();
 
-        AppDatabase.getInstance().fileCacheStatusDAO().insert(cache);
-        SLogs.d(TAG, "save into local db success", "fileId: " + fileId, "md5: " + cache.file_md5, "fullPath: " + fullPath);
+        if (OfflineCacheRepository.getInstance().commitRecord(cache, generation)) {
+            SLogs.d(TAG, "save into local db success", "fileId: " + fileId, "md5: " + cache.file_md5, "fullPath: " + fullPath);
+        }
     }
 }

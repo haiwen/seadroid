@@ -7,6 +7,7 @@ import com.seafile.seadroid2.SeafException;
 import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
@@ -17,6 +18,7 @@ import com.seafile.seadroid2.framework.util.Utils;
 import com.seafile.seadroid2.ui.dialog_fragment.DialogService;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -60,6 +62,13 @@ public class CopyMoveViewModel extends BaseViewModel {
                     return;
                 }
 
+                // The whole move - files and records together - runs as one step against the shared
+                // cache-root barrier, so a switch can never land between moving a file and
+                // rewriting its record.
+                long generation = OfflineCacheRepository.getInstance().currentGeneration();
+
+                boolean moved = OfflineCacheRepository.getInstance().runInBarrier(generation, () -> {
+
                 for (DirentModel direntModel : direntList) {
                     String srcFullPath = Utils.pathJoin(srcParentDir, direntModel.name);
                     String dstFullPath = Utils.pathJoin(dstParentDir, direntModel.name);
@@ -67,8 +76,12 @@ public class CopyMoveViewModel extends BaseViewModel {
                     File srcFile = DataManager.getLocalFileCachePath(account, srcRepoId, srcRepoName, srcFullPath);
                     File dstFile = DataManager.getLocalFileCachePath(account, dstRepoId, dstRepoName, dstFullPath);
                     if (java.nio.file.Files.exists(srcFile.toPath())) {
-                        Path path = java.nio.file.Files.move(srcFile.toPath(), dstFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        SLogs.d("move dirent:" + path.toString());
+                        try {
+                            Path path = java.nio.file.Files.move(srcFile.toPath(), dstFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                            SLogs.d("move dirent:" + path.toString());
+                        } catch (IOException e) {
+                            SLogs.e("move dirent failed: " + e.getMessage());
+                        }
                     } else {
                         SLogs.e("move dirent failed, because src file not exists: " + srcFile.getAbsolutePath());
                     }
@@ -119,6 +132,12 @@ public class CopyMoveViewModel extends BaseViewModel {
                         }
                     }
 
+                }
+
+                });
+
+                if (!moved) {
+                    SLogs.e("skip moving cached files, the cache root changed");
                 }
 
                 ResultModel resultModel = new ResultModel();

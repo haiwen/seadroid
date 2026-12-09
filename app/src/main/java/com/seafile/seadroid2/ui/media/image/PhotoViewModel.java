@@ -13,6 +13,7 @@ import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
@@ -376,7 +377,19 @@ public class PhotoViewModel extends BaseViewModel {
                 }
 
                 Account currentAccount = SupportAccountManager.getInstance().getCurrentAccount();
-                File destinationFile = DataManager.getLocalFileCachePath(currentAccount, direntModel.repo_id, direntModel.repo_name, direntModel.full_path);
+
+                // Captured before downloading, and the destination is resolved under the barrier,
+                // so a cache-root switch cannot land between resolving and writing.
+                long generation = OfflineCacheRepository.getInstance().currentGeneration();
+                File destinationFile = OfflineCacheRepository.getInstance().prepareLocalCachePath(generation,
+                        currentAccount, direntModel.repo_id, direntModel.repo_name, direntModel.full_path);
+                if (destinationFile == null) {
+                    SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "cache root changed before the download started");
+                    if (!emitter.isDisposed()) {
+                        emitter.onError(SeafException.USER_CANCELLED_EXCEPTION);
+                    }
+                    return;
+                }
 
                 Request request = new Request.Builder()
                         .url(dlink)
@@ -427,21 +440,21 @@ public class PhotoViewModel extends BaseViewModel {
                         return;
                     }
 
-                    Path path = Files.move(tempFile.toPath(), destinationFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    boolean isSuccess = path.toFile().exists();
+                    boolean isSuccess = OfflineCacheRepository.getInstance()
+                            .commitFile(generation, tempFile, destinationFile);
 
                     Files.deleteIfExists(tempFile.toPath());
 
                     if (isSuccess) {
                         FileCacheStatusEntity entity = getSaveEntity(direntModel, destinationFile);
-                        AppDatabase.getInstance().fileCacheStatusDAO().insert(entity);
+                        OfflineCacheRepository.getInstance().commitRecord(entity, generation);
 
-                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "move file success: " + path);
+                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "move file success: " + destinationFile);
                         if (!emitter.isDisposed()) {
                             emitter.onSuccess(destinationFile);
                         }
                     } else {
-                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "move file failed: " + path);
+                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "move file failed: " + destinationFile);
                         if (!emitter.isDisposed()) {
                             emitter.onError(SeafException.TRANSFER_FILE_EXCEPTION);
                         }

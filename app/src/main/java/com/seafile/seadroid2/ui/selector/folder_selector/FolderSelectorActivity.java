@@ -86,6 +86,16 @@ public class FolderSelectorActivity extends BaseActivityWithVM<FolderSelectorVie
         BusHelper.getCommonObserver().removeObserver(busObserver);
     }
 
+    /**
+     * This screen exists to let the user choose a new cache directory, so it must not put the
+     * "the current one is unavailable" prompt on top of itself: the dialog is not cancelable
+     * externally, and its only forward action would leave the picker.
+     */
+    @Override
+    protected boolean canSelectOfflineRootHere() {
+        return false;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

@@ -8,7 +8,7 @@ import androidx.annotation.Nullable;
 
 import com.blankj.utilcode.util.FileUtils;
 import com.seafile.seadroid2.account.Account;
-import com.seafile.seadroid2.framework.db.AppDatabase;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.http.HttpManager;
@@ -53,10 +53,14 @@ public class OpenDocumentReader {
             @Nullable CancellationSignal signal,
             @Nullable ProgressListener listener
     ) throws FileNotFoundException {
+        // Captured before anything is written: a cache-root switch from here on must invalidate the
+        // record this download is about to produce.
+        long generation = OfflineCacheRepository.getInstance().currentGeneration();
+
         try {
             downloadFile(account, repoId, repoName, remoteFullPath, teeOut, signal);
 
-            saveIntoLocalDb(repoId, repoName, account.getSignature(), remoteFullPath, destinationFile, fileId);
+            saveIntoLocalDb(generation, repoId, repoName, account.getSignature(), remoteFullPath, destinationFile, fileId);
 
             listenerIfNotNull(listener, ProgressListener::onComplete);
 
@@ -155,7 +159,7 @@ public class OpenDocumentReader {
         }
     }
 
-    private static void saveIntoLocalDb(String repoId, String repoName, String relatedAccount, String remoteFullPath, File destinationFile, String fileId) {
+    private static void saveIntoLocalDb(long generation, String repoId, String repoName, String relatedAccount, String remoteFullPath, File destinationFile, String fileId) {
 
         FileCacheStatusEntity entity = new FileCacheStatusEntity();
         entity.v = 2;//new version
@@ -178,7 +182,10 @@ public class OpenDocumentReader {
 
         entity.uid = entity.genUID();
 
-        AppDatabase.getInstance().fileCacheStatusDAO().insert(entity);
-        SLogs.d(TAG, "save into local db success", "fileId: " + fileId, "md5: " + entity.file_md5, "fullPath: " + entity.full_path);
+        // The digest above was computed while the cache root could still switch, so the record is
+        // committed through the shared barrier instead of a bare insert.
+        if (OfflineCacheRepository.getInstance().commitRecord(entity, generation)) {
+            SLogs.d(TAG, "save into local db success", "fileId: " + fileId, "md5: " + entity.file_md5, "fullPath: " + entity.full_path);
+        }
     }
 }

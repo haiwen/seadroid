@@ -124,7 +124,12 @@ public class CrashHandler implements UncaughtExceptionHandler {
             // Keep crash logs inside the app-owned cache root so they follow the location the
             // user picked, instead of always landing under getExternalMediaDirs()[0].
             File cacheRoot = StorageManager.getInstance().getMediaDir();
+            if (cacheRoot == null) {
+                return null;
+            }
+
             if (!cacheRoot.exists()) {
+                //noinspection ResultOfMethodCallIgnored
                 cacheRoot.mkdirs();
             }
 

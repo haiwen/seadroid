@@ -18,6 +18,7 @@ import com.seafile.seadroid2.enums.SaveTo;
 import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.OfflineCacheRepository;
 import com.seafile.seadroid2.framework.datastore.StorageManager;
 import com.seafile.seadroid2.framework.datastore.sp_livedata.AlbumBackupSharePreferenceHelper;
 import com.seafile.seadroid2.framework.db.AppDatabase;
@@ -923,28 +924,7 @@ public abstract class ParentEventUploader extends ParentEventTransfer {
      * barrier with the cache-directory switch.
      */
     private void commitOfflineCacheRecord(@Nullable FileCacheStatusEntity transferEntity, String fileId) {
-        if (transferEntity == null || transferEntity.target_path == null) {
-            return;
-        }
-
-        if (offlineRootGeneration != offlineRootGuard.currentGeneration()) {
-            SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because the cache root changed while uploading: "
-                    + transferEntity.target_path);
-            return;
-        }
-
-        StorageManager.SwitchGuard.commit(offlineRootGuard, offlineRootGeneration, () -> {
-            File currentRoot = StorageManager.getInstance().getConfiguredMediaRoot();
-            if (!StorageManager.isPathInside(transferEntity.target_path, currentRoot)) {
-                SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because target_path does not belong to current media root: "
-                        + transferEntity.target_path + ", current: " + currentRoot.getAbsolutePath());
-                return;
-            }
-
-            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
-            AppDatabase.getInstance().direntDao()
-                    .updateFileIdByPath(transferEntity.repo_id, transferEntity.full_path, fileId);
-        });
+        OfflineCacheRepository.getInstance().commitUploadedRecord(transferEntity, offlineRootGeneration, fileId);
     }
 
     public boolean isInterrupt(SeafException result) {

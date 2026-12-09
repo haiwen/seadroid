@@ -27,10 +27,12 @@ import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
  * This class decides where to store Seadroid's data in the file system.
@@ -460,6 +462,22 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     public static final String APP_MEDIA_DIR_NAME = "Seafile";
 
     /**
+     * Ownership marker written into the app-owned cache root.
+     * <p>
+     * A directory called {@code Seafile} is not proof that the app created it: the user may have
+     * made one, with their own files, in the directory they picked. Recording ownership in a file
+     * the app writes itself is what makes "this root is safe to wipe" checkable instead of guessed.
+     * The marker lives inside the root, so every existing cleanup path removes it along with the
+     * root and a fresh root always gets a fresh marker.
+     */
+    public static final String APP_MEDIA_MARKER_NAME = ".seafile-cache-root";
+
+    /**
+     * Also serves as a format version: bump it if the root layout ever changes.
+     */
+    private static final String APP_MEDIA_MARKER_CONTENT = "seafile-offline-cache-root-v1";
+
+    /**
      * Outcome of a cache cleanup, so callers can report what really happened instead of
      * always claiming success.
      */
@@ -529,7 +547,23 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * @return the base directory for media storage to be used in Seadroid.
      */
     public final File getMediaDir() {
-        return getDirectoryCreateIfNeeded(getConfiguredMediaRoot());
+        File root = getConfiguredMediaRoot();
+        if (root == null) {
+            return null;
+        }
+
+        if (!root.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            root.mkdirs();
+        }
+
+        // Creating the root and stamping its ownership marker belong together: a root created
+        // without the marker is one every cleanup path would later refuse to delete.
+        if (root.isDirectory() && !isOwnedAppMediaRoot(root)) {
+            prepareAppMediaRoot(root);
+        }
+
+        return root;
     }
 
     /**
@@ -781,8 +815,9 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
 
     /**
      * Deletes the app-owned cache root returned by {@link #getConfiguredMediaRoot()} and nothing
-     * else. Refuses to recurse into a directory that is not the app-owned one, so a misconfigured
-     * base directory can never wipe user data.
+     * else. Refuses to recurse into a directory that is not provably the app-owned one, so a
+     * misconfigured base directory - or an unrelated user directory that happens to be called
+     * {@code Seafile} - can never be wiped.
      */
     private CleanupResult deleteAppMediaRoot() {
         File mediaDir = getConfiguredMediaRoot();
@@ -795,9 +830,11 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
             return CleanupResult.FAILED;
         }
 
-        // The volume may be unmounted, or the directory was never created yet.
-        File parent = mediaDir.getParentFile();
-        if (parent != null && !parent.exists()) {
+        // Reachability has to be decided on its own, before anything else: checking ownership
+        // first would report a plain failure for a root sitting on an unmounted volume, which is
+        // exactly the case callers need to distinguish from "reachable but not deletable".
+        File container = mediaDir.getParentFile();
+        if (container == null || !container.exists() || !container.isDirectory()) {
             return CleanupResult.UNAVAILABLE;
         }
 
@@ -806,6 +843,13 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
         }
 
         if (!mediaDir.isDirectory()) {
+            return CleanupResult.FAILED;
+        }
+
+        // Ownership is re-verified right before the destructive call, not only where the root was
+        // prepared: the directory may have been replaced in between.
+        if (!isOwnedAppMediaRoot(mediaDir)) {
+            SLogs.e(DEBUG_TAG, "refuse to clean a directory the app cannot prove it owns: " + mediaDir.getAbsolutePath());
             return CleanupResult.FAILED;
         }
 
@@ -832,11 +876,14 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     }
 
     /**
-     * Guard for every destructive operation.
+     * Structural check for every destructive operation.
      * <p>
      * The target must be a directory named {@link #APP_MEDIA_DIR_NAME} whose parent exists, so a
      * missing volume (or a bogus path) can never be treated as a cache root that is safe to wipe.
      * A path without a parent - such as a bare {@code Seafile} relative directory - is refused.
+     * <p>
+     * The shape alone does not prove ownership; use {@link #isOwnedAppMediaRoot(File)} before
+     * deleting anything.
      */
     public static boolean isAppMediaRoot(File dir) {
         if (dir == null) {
@@ -852,17 +899,119 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     }
 
     /**
-     * Creates the app-owned cache root when it is missing, and confirms that it really is a
-     * writable directory afterwards.
+     * Whether the app can prove it created {@code dir}.
+     * <p>
+     * Only a directory carrying the {@link #APP_MEDIA_MARKER_NAME} marker qualifies. A directory
+     * that merely happens to be called {@code Seafile} - one the user made themselves, with their
+     * own files inside - does not, and must never be adopted or wiped.
+     */
+    public static boolean isOwnedAppMediaRoot(File dir) {
+        if (dir == null || !dir.isDirectory()) {
+            return false;
+        }
+
+        if (hasAppMediaMarker(dir)) {
+            return true;
+        }
+
+        // A root inside a directory only this app can write to needs no marker: the path itself is
+        // the proof. This also keeps caches created by earlier versions cleanable, since those
+        // roots predate the marker.
+        return isUnderAppPrivateBase(dir);
+    }
+
+    private static boolean hasAppMediaMarker(File dir) {
+        File marker = new File(dir, APP_MEDIA_MARKER_NAME);
+        if (!marker.isFile()) {
+            return false;
+        }
+
+        try {
+            String content = FileUtils.readFileToString(marker, StandardCharsets.UTF_8);
+            return APP_MEDIA_MARKER_CONTENT.equals(content == null ? null : content.trim());
+        } catch (Exception e) {
+            SLogs.e(DEBUG_TAG, "cannot read the cache root marker of " + dir.getAbsolutePath() + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Whether {@code dir} lives under a directory that belongs to this app alone, such as
+     * {@code /Android/media/<pkg>} or {@code /Android/data/<pkg>}. A directory the user picked can
+     * never be one of those, so this cannot be used to adopt user data.
+     */
+    @SuppressWarnings("deprecation")
+    public static boolean isUnderAppPrivateBase(File dir) {
+        Context context = SeadroidApplication.getAppContext();
+        if (context == null || dir == null) {
+            return false;
+        }
+
+        List<File> bases = new ArrayList<>();
+        addNonNull(bases, context.getExternalMediaDirs());
+        addNonNull(bases, context.getExternalFilesDirs(null));
+        addNonNull(bases, context.getExternalCacheDirs());
+        bases.add(context.getFilesDir());
+        bases.add(context.getCacheDir());
+
+        for (File base : bases) {
+            if (base != null && isPathInside(dir.getAbsolutePath(), base)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void addNonNull(List<File> target, File[] candidates) {
+        if (candidates == null) {
+            return;
+        }
+        for (File candidate : candidates) {
+            if (candidate != null) {
+                target.add(candidate);
+            }
+        }
+    }
+
+    /**
+     * Stamps the ownership marker into the root. Never creates the root itself.
+     *
+     * @return {@code true} when the marker is in place afterwards.
+     */
+    private static boolean writeAppMediaMarker(File mediaRoot) {
+        try {
+            FileUtils.writeStringToFile(new File(mediaRoot, APP_MEDIA_MARKER_NAME),
+                    APP_MEDIA_MARKER_CONTENT, StandardCharsets.UTF_8, false);
+            return true;
+        } catch (Exception e) {
+            SLogs.e(DEBUG_TAG, "cannot stamp the cache root marker in " + mediaRoot.getAbsolutePath()
+                    + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean isEmptyDirectory(File dir) {
+        File[] children = dir.listFiles();
+        return children != null && children.length == 0;
+    }
+
+    /**
+     * Creates the app-owned cache root when it is missing, stamps its ownership marker and
+     * confirms that it really is a usable directory afterwards.
      * <p>
      * Verifying only the container is not enough: a regular file named
      * {@link #APP_MEDIA_DIR_NAME} inside a perfectly writable container passes such a check, and
      * the cache root can then never be created. Callers that wipe the old cache before using the
      * new root must call this first, so a failure leaves the old files and records untouched.
      * <p>
-     * Only the app-owned directory is created; nothing is deleted or moved.
+     * An existing directory is only adopted when the app already owns it (the marker is present)
+     * or when it is still empty. A directory that already holds something is refused, because
+     * there is no way to tell the app's own cache from the user's files, and the next cleanup
+     * would delete them. This is what keeps a user-made {@code <picked dir>/Seafile} intact.
+     * <p>
+     * Only the app-owned directory and its marker are created; nothing is deleted or moved.
      *
-     * @return {@code true} only when the cache root is a writable directory afterwards.
+     * @return {@code true} only when the cache root is an app-owned, writable directory afterwards.
      */
     public static boolean prepareAppMediaRoot(File mediaRoot) {
         if (!isAppMediaRoot(mediaRoot)) {
@@ -877,15 +1026,32 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
 
         if (mediaRoot.exists()) {
             // Whatever occupies the name is only usable when it really is a writable directory.
-            return mediaRoot.isDirectory() && mediaRoot.canWrite();
+            if (!mediaRoot.isDirectory() || !mediaRoot.canWrite()) {
+                return false;
+            }
+
+            if (isOwnedAppMediaRoot(mediaRoot)) {
+                return true;
+            }
+
+            // Not ours yet: an empty directory can be adopted safely, anything else may hold user
+            // data and must be left alone.
+            if (!isEmptyDirectory(mediaRoot)) {
+                SLogs.e(DEBUG_TAG, "refuse to adopt a non-empty directory the app does not own: "
+                        + mediaRoot.getAbsolutePath());
+                return false;
+            }
+
+            return writeAppMediaMarker(mediaRoot);
         }
 
-        if (!mediaRoot.mkdirs()) {
-            // Another process may have created it concurrently: only a directory is acceptable.
-            return mediaRoot.isDirectory() && mediaRoot.canWrite();
+        if (!mediaRoot.mkdirs() && !mediaRoot.isDirectory()) {
+            return false;
         }
 
-        return mediaRoot.canWrite();
+        // A root created without a marker is one the cleanup paths would refuse to delete later,
+        // so the marker is part of creating it, not an optional extra.
+        return writeAppMediaMarker(mediaRoot) && mediaRoot.canWrite();
     }
 
     /**
@@ -1006,6 +1172,58 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
 
                 commit.run();
                 return true;
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        /**
+         * Like {@link #commitIfCurrent(long, Runnable)}, but only while the root the record belongs
+         * to is still the active one.
+         * <p>
+         * The generation alone already survives a switch, yet it says nothing about a record that
+         * was produced outside the app-owned root - a download into a path that a stale queue entry
+         * computed, for instance. Checking the path inside the same critical section is what makes
+         * "belongs to the current cache" an invariant of the commit instead of a hopeful assumption.
+         *
+         * @param root   the cache root the record must live under, or {@code null} to skip that
+         *               check.
+         * @param target the path being committed.
+         * @return {@code true} when the commit ran.
+         */
+        public boolean commitIfCurrent(long generation, @Nullable File root, @Nullable String target, @NonNull Runnable commit) {
+            lock.lock();
+            try {
+                if (this.generation != generation) {
+                    return false;
+                }
+
+                if (root != null && !isPathInside(target, root)) {
+                    return false;
+                }
+
+                commit.run();
+                return true;
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        /**
+         * Runs {@code work} while holding the switch lock when {@code generation} is still current,
+         * and returns its result; otherwise returns {@code null} without running it.
+         * <p>
+         * Used to resolve a destination and create or place its files as one step, so a switch can
+         * never interleave between "this is the cache root" and "write into it".
+         */
+        @Nullable
+        public <T> T callIfCurrent(long generation, @NonNull Supplier<T> work) {
+            lock.lock();
+            try {
+                if (this.generation != generation) {
+                    return null;
+                }
+                return work.get();
             } finally {
                 lock.unlock();
             }
