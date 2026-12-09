@@ -698,6 +698,7 @@
     <string name="offline_root_overlaps_old">This directory overlaps the current cache directory. Please choose a different one.</string>
     <string name="offline_root_dir_unavailable">The selected directory is not available</string>
     <string name="offline_root_not_writable">The selected directory is not writable</string>
+    <string name="offline_root_new_root_unusable">The app cannot use this directory because a file named "Seafile" is in the way. Please choose a different one.</string>
     <string name="offline_root_switch_success">Cache directory changed</string>
     <string name="offline_root_switch_failed">Failed to change the cache directory</string>
     <string name="offline_root_switch_partial">Cache directory changed, but the old directory could not be fully cleaned and will be retried later</string>

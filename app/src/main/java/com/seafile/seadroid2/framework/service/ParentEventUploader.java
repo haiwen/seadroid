@@ -18,6 +18,7 @@ import com.seafile.seadroid2.enums.SaveTo;
 import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.StorageManager;
 import com.seafile.seadroid2.framework.datastore.sp_livedata.AlbumBackupSharePreferenceHelper;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.FileBackupStatusEntity;
@@ -127,6 +128,18 @@ public abstract class ParentEventUploader extends ParentEventTransfer {
     private OkHttpClient primaryHttpClient;
     private OkHttpClient chunkUploadHttpClient;
 
+    private final StorageManager.SwitchGuard offlineRootGuard = StorageManager.SwitchGuard.getInstance();
+
+    /**
+     * Cache-root generation captured when the current model started uploading.
+     * <p>
+     * Only the {@link FeatureDataSource#AUTO_UPDATE_LOCAL_FILE} branch of {@link #updateToSuccess(String)}
+     * writes an offline cache record, so only that branch consults this value. The other uploaders
+     * ({@code MANUAL_FILE_UPLOAD}, {@code SHARE_FILE_TO_SEAFILE}, {@code ALBUM_BACKUP},
+     * {@code FOLDER_BACKUP}) write transfer history instead and are independent of the cache root.
+     */
+    private volatile long offlineRootGeneration = offlineRootGuard.currentGeneration();
+
     private static class UploadSource {
         @Nullable
         final File uploadFile;
@@ -225,6 +238,10 @@ public abstract class ParentEventUploader extends ParentEventTransfer {
             if (isStop) {
                 isStop = false;
             }
+
+            // Capture the cache-root generation this upload writes against. A switch that happens
+            // while the upload is in flight must invalidate the resulting cache record.
+            offlineRootGeneration = offlineRootGuard.currentGeneration();
 
             currentTransferModel = CloneUtils.deepClone(transferModel, TransferModel.class);
             scanFileSize = currentTransferModel.file_size;
@@ -874,18 +891,60 @@ public abstract class ParentEventUploader extends ParentEventTransfer {
         currentTransferModel.err_msg = TransferResult.TRANSMITTED.name();
         GlobalTransferCacheList.updateTransferModel(currentTransferModel);
 
-        if (currentTransferModel.save_to == SaveTo.DB) {
-            if (currentTransferModel.data_source == FeatureDataSource.AUTO_UPDATE_LOCAL_FILE) {
-                FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromUpload(currentTransferModel, fileId);
-                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
-
-                //
-                AppDatabase.getInstance().direntDao().updateFileIdByPath(transferEntity.repo_id, transferEntity.full_path, fileId);
-            } else {
-                FileBackupStatusEntity transferEntity = FileBackupStatusEntity.convertTransferModel2This(currentTransferModel, fileId);
-                AppDatabase.getInstance().fileTransferDAO().insert(transferEntity);
-            }
+        if (currentTransferModel.save_to != SaveTo.DB) {
+            return;
         }
+
+        if (currentTransferModel.data_source == FeatureDataSource.AUTO_UPDATE_LOCAL_FILE) {
+            // The auto-upload of a locally modified cached file is the only upload that produces an
+            // offline cache record, so it must honour the same barrier as a download.
+            //
+            // stopAll() only requests cancellation: it does not wait for this task to exit, and an
+            // OkHttp call that already returned is no longer cancellable. Without this check a
+            // response parsed just before a cache-root switch would insert a record pointing at the
+            // old root right after clearMedia() wiped it, leaving an entry for a directory that is
+            // gone.
+            FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromUpload(currentTransferModel, fileId);
+            commitOfflineCacheRecord(transferEntity, fileId);
+            return;
+        }
+
+        // Transfer history only: it records the remote path, so it is independent of the cache
+        // root and deliberately not guarded.
+        FileBackupStatusEntity transferEntity = FileBackupStatusEntity.convertTransferModel2This(currentTransferModel, fileId);
+        AppDatabase.getInstance().fileTransferDAO().insert(transferEntity);
+    }
+
+    /**
+     * Commits an offline cache record only while the cache root it belongs to is still the active
+     * one, and refuses records that live outside that root.
+     * <p>
+     * Mirrors {@code ParentEventDownloader.updateToSuccess()} so both transfer directions share one
+     * barrier with the cache-directory switch.
+     */
+    private void commitOfflineCacheRecord(@Nullable FileCacheStatusEntity transferEntity, String fileId) {
+        if (transferEntity == null || transferEntity.target_path == null) {
+            return;
+        }
+
+        if (offlineRootGeneration != offlineRootGuard.currentGeneration()) {
+            SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because the cache root changed while uploading: "
+                    + transferEntity.target_path);
+            return;
+        }
+
+        StorageManager.SwitchGuard.commit(offlineRootGuard, offlineRootGeneration, () -> {
+            File currentRoot = StorageManager.getInstance().getConfiguredMediaRoot();
+            if (!StorageManager.isPathInside(transferEntity.target_path, currentRoot)) {
+                SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because target_path does not belong to current media root: "
+                        + transferEntity.target_path + ", current: " + currentRoot.getAbsolutePath());
+                return;
+            }
+
+            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            AppDatabase.getInstance().direntDao()
+                    .updateFileIdByPath(transferEntity.repo_id, transferEntity.full_path, fileId);
+        });
     }
 
     public boolean isInterrupt(SeafException result) {

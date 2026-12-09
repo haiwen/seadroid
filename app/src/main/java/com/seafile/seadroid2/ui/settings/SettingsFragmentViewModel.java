@@ -15,6 +15,7 @@ import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.ServerInfo;
 import com.seafile.seadroid2.framework.model.server.ServerInfoModel;
+import com.seafile.seadroid2.framework.datastore.OfflineRootAvailability;
 import com.seafile.seadroid2.framework.datastore.StorageManager;
 import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.service.BackupThreadExecutor;
@@ -155,6 +156,16 @@ public class SettingsFragmentViewModel extends BaseViewModel {
             return;
         }
 
+        // Fail before stopping transfers and the file monitor when the cache root can never be
+        // created, e.g. a regular file named "Seafile" already occupies that name. The writable
+        // container checks above cannot detect this. The same check is repeated inside the switch
+        // critical section, which is what actually protects the old cache.
+        if (!StorageManager.prepareAppMediaRoot(newRoot)) {
+            SafeLogs.e("new cache root is not a usable directory: " + newRoot);
+            Toasts.show(R.string.offline_root_new_root_unusable);
+            return;
+        }
+
         getSecondRefreshLiveData().setValue(true);
 
         // Stop all transfers
@@ -171,10 +182,19 @@ public class SettingsFragmentViewModel extends BaseViewModel {
 
                 try {
                     final StorageManager.CleanupResult[] cleanupResult = new StorageManager.CleanupResult[1];
+                    final boolean[] rootPrepared = new boolean[1];
 
                     // Files, records and the new root are swapped as one critical section, so a
                     // transfer that already owns the old root cannot commit a stale record later.
                     StorageManager.SwitchGuard.getInstance().runSwitch(() -> {
+                        // Never destroy the current cache before the new root is proven usable.
+                        // The container checks above only prove the container is writable; they
+                        // cannot rule out a file squatting on the "Seafile" name.
+                        rootPrepared[0] = StorageManager.prepareAppMediaRoot(newRoot);
+                        if (!rootPrepared[0]) {
+                            return;
+                        }
+
                         cleanupResult[0] = StorageManager.getInstance().clearMedia();
 
                         AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
@@ -183,8 +203,18 @@ public class SettingsFragmentViewModel extends BaseViewModel {
                         // always its "Seafile" child, resolved by getCustomMediaRoot().
                         AppDataManager.writeCustomStorageDir(newBasePath);
                         StorageManager.resetInstance();
-                        StorageManager.getInstance().getMediaDir().mkdirs();
                     });
+
+                    // The new root is in use now: re-evaluate so the "unavailable" prompt is
+                    // dropped and an outage of the new directory is reported again from scratch.
+                    OfflineRootAvailability.refresh(context);
+
+                    if (!rootPrepared[0]) {
+                        // The old root, its records and the setting were left untouched.
+                        SafeLogs.e("switch aborted, new cache root is not a usable directory: " + newRoot);
+                        emitter.onError(new IllegalStateException("new cache root is not a usable directory: " + newRoot));
+                        return;
+                    }
 
                     if (cleanupResult[0] == StorageManager.CleanupResult.UNAVAILABLE) {
                         SafeLogs.d("old cache root is unreachable, it will be cleaned next time it is mounted");

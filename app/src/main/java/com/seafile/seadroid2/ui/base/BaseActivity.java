@@ -12,17 +12,24 @@ import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.app.ComponentActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.Observer;
 import androidx.webkit.internal.ApiFeature;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.seafile.seadroid2.R;
+import com.seafile.seadroid2.framework.datastore.OfflineRootAvailability;
 import com.seafile.seadroid2.framework.util.SLogs;
+import com.seafile.seadroid2.ui.main.MainActivity;
 
 /**
  * A base activity that handles common functionality in the app. This includes Action Bar tweaks.
@@ -37,6 +44,111 @@ public class BaseActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
 
         super.onCreate(savedInstanceState);
+
+        OfflineRootAvailability.start(this);
+        OfflineRootAvailability.isUnavailable().observe(this, offlineRootUnavailableObserver);
+
+        // Show the prompt from the lifecycle callback, not from onResume(): the state observed in
+        // onResume() is still STARTED, because ON_RESUME is dispatched after the method returns.
+        // onResume() is kept for the re-check only.
+        getLifecycle().addObserver(new DefaultLifecycleObserver() {
+            @Override
+            public void onResume(@NonNull LifecycleOwner owner) {
+                maybeShowOfflineRootUnavailableDialog();
+            }
+
+            @Override
+            public void onPause(@NonNull LifecycleOwner owner) {
+                // This activity is no longer the one the user looks at, so it must not keep the
+                // prompt. Whichever activity is resumed next shows it again if still needed.
+                dismissOfflineRootUnavailableDialog();
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        // Re-evaluate on every foreground transition: the root may have gone away or come back
+        // while this activity was not frontmost - a background mount change produces no broadcast
+        // this process is alive to receive - and a re-check is what lets the prompt appear or
+        // disappear.
+        OfflineRootAvailability.refresh(this);
+    }
+
+    private AlertDialog offlineRootUnavailableDialog;
+
+    private final Observer<Boolean> offlineRootUnavailableObserver = new Observer<Boolean>() {
+        @Override
+        public void onChanged(Boolean unavailable) {
+            if (Boolean.TRUE.equals(unavailable)) {
+                maybeShowOfflineRootUnavailableDialog();
+            } else {
+                dismissOfflineRootUnavailableDialog();
+            }
+        }
+    };
+
+    /**
+     * Shows the "offline root unavailable" prompt on this activity when it is needed and this
+     * activity is the one the user is looking at.
+     * <p>
+     * The prompt follows whichever activity is in front, instead of being tied to
+     * {@code MainActivity}: a preview activity opened on its own now owns it too, and the same
+     * activity closes it again once the root is usable.
+     * <p>
+     * Only a {@code RESUMED} activity may host it. Several activities of one task can be
+     * {@code STARTED} at the same time - a translucent activity leaves the one below it started -
+     * and the prompt must land on the one the user can actually see.
+     */
+    private void maybeShowOfflineRootUnavailableDialog() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
+            return;
+        }
+
+        if (!OfflineRootAvailability.isUnavailableNow()) {
+            return;
+        }
+
+        if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
+            return;
+        }
+
+        offlineRootUnavailableDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.offline_root_unavailable_title)
+                .setMessage(R.string.offline_root_unavailable_message)
+                .setCancelable(false)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.offline_root_unavailable_action,
+                        (dialog, which) -> selectOfflineRoot())
+                .show();
+    }
+
+    private void dismissOfflineRootUnavailableDialog() {
+        try {
+            if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
+                offlineRootUnavailableDialog.dismiss();
+            }
+        } catch (Exception e) {
+            // The window may already be gone; dismissing is best effort.
+        } finally {
+            offlineRootUnavailableDialog = null;
+        }
+    }
+
+    /**
+     * Sends the user to the place where a new cache directory can be picked.
+     * <p>
+     * Activities that host the settings themselves override this; everything else is routed to
+     * {@code MainActivity}, which opens its settings tab.
+     */
+    protected void selectOfflineRoot() {
+        MainActivity.startOfflineRootSettings(this);
     }
 
     public void initToolbar() {

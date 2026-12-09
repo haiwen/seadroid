@@ -14,6 +14,7 @@ import androidx.work.Configuration;
 import androidx.work.WorkManager;
 
 import com.jeremyliao.liveeventbus.LiveEventBus;
+import com.seafile.seadroid2.framework.datastore.OfflineRootAvailability;
 import com.seafile.seadroid2.framework.monitor.ActivityMonitor;
 import com.seafile.seadroid2.framework.notification.base.NotificationUtils;
 import com.seafile.seadroid2.framework.util.AppLockManager;
@@ -81,6 +82,10 @@ public class SeadroidApplication extends Application {
 
         //This feature can be extended
         registerActivityLifecycleCallbacks(new ActivityMonitor());
+
+        // One process-wide media mount receiver: the offline root can go away while any activity
+        // is in front, including a preview activity with no MainActivity in the task.
+        OfflineRootAvailability.start(this);
 
         RxJavaPlugins.setErrorHandler(new Consumer<Throwable>() {
             @Override

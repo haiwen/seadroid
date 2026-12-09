@@ -1,11 +1,9 @@
 package com.seafile.seadroid2.ui.main;
 
 import android.app.Activity;
-import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -19,7 +17,6 @@ import android.view.View;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.fragment.app.Fragment;
@@ -28,7 +25,6 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.blankj.utilcode.util.ActivityUtils;
 import com.blankj.utilcode.util.NetworkUtils;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationBarView;
 import com.google.android.material.navigationrail.NavigationRailView;
 import com.google.firebase.crashlytics.FirebaseCrashlytics;
@@ -39,8 +35,6 @@ import com.seafile.seadroid2.bus.BusHelper;
 import com.seafile.seadroid2.context.GlobalNavContext;
 import com.seafile.seadroid2.context.NavContext;
 import com.seafile.seadroid2.databinding.ActivityMainBinding;
-import com.seafile.seadroid2.framework.datastore.StorageManager;
-import com.seafile.seadroid2.framework.datastore.sp.AppDataManager;
 import com.seafile.seadroid2.framework.file_monitor.FileDaemonServiceManager;
 import com.seafile.seadroid2.framework.file_monitor.FileSyncService;
 import com.seafile.seadroid2.framework.model.ServerInfo;
@@ -63,6 +57,11 @@ import java.util.Optional;
 public class MainActivity extends BaseActivity {
     private static final String TAG = "MainActivity";
     public static final int INDEX_LIBRARY_TAB = 0;
+
+    /**
+     * Navigation item id to select when this activity is brought to the front.
+     */
+    private static final String EXTRA_NAV_ITEM_ID = "nav_item_id";
 
     private ActivityMainBinding binding;
     private FileSyncService syncService;
@@ -130,15 +129,40 @@ public class MainActivity extends BaseActivity {
 
         requestServerInfo(true);
 
-        startMediaMountWatching();
-
-        checkOfflineRootAvailable();
+        // When there was no MainActivity in the task, startOfflineRootSettings() creates one
+        // instead of delivering onNewIntent(), so the requested tab has to be applied here too.
+        applyRequestedNavItem(getIntent());
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        checkOfflineRootAvailable();
+    /**
+     * Selects the tab requested through {@link #EXTRA_NAV_ITEM_ID}, once, and consumes the extra
+     * so a later recreate does not override the tab the user has moved to since.
+     */
+    private void applyRequestedNavItem(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+
+        int navItemId = intent.getIntExtra(EXTRA_NAV_ITEM_ID, View.NO_ID);
+        if (navItemId == View.NO_ID) {
+            return;
+        }
+
+        intent.removeExtra(EXTRA_NAV_ITEM_ID);
+        selectNavigationItem(navItemId);
+    }
+
+    /**
+     * Opens this activity on the settings tab, where a new cache directory can be picked.
+     * <p>
+     * Used by every activity that has no settings of its own when it needs to answer the
+     * "offline root unavailable" prompt.
+     */
+    public static void startOfflineRootSettings(Context context) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra(EXTRA_NAV_ITEM_ID, R.id.tabs_settings);
+        context.startActivity(intent);
     }
 
     private void resetOverflowIcon() {
@@ -255,8 +279,6 @@ public class MainActivity extends BaseActivity {
         SLogs.e(TAG, "onStart");
         NetworkUtils.unregisterNetworkStatusChangedListener(onNetworkStatusChangedListener);
 
-        stopWatching();
-
         //
         BusHelper.getNavContextObserver().removeObserver(navContextObserver);
 
@@ -298,6 +320,14 @@ public class MainActivity extends BaseActivity {
             return;
         }
 
+
+        // Another activity asked for a specific tab, e.g. the offline root prompt sending the user
+        // to the settings to pick a new cache directory.
+        int navItemId = intent.getIntExtra(EXTRA_NAV_ITEM_ID, View.NO_ID);
+        if (navItemId != View.NO_ID) {
+            applyRequestedNavItem(intent);
+            return;
+        }
 
         String repoId = intent.getStringExtra("repo_id");
         String repoName = intent.getStringExtra("repo_name");
@@ -726,108 +756,12 @@ public class MainActivity extends BaseActivity {
     };
 
     /**
-     * Start observing mount/unmount events
+     * This activity hosts its own settings tab, so the "Select" action of the offline root prompt
+     * lands here instead of starting a second {@code MainActivity}.
      */
-    public void startMediaMountWatching() {
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(Intent.ACTION_MEDIA_MOUNTED);
-        filter.addAction(Intent.ACTION_MEDIA_REMOVED);
-        filter.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
-        filter.addDataScheme("file");
-        registerReceiver(storageReceiver, filter);
-    }
-
-    private final BroadcastReceiver storageReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-            if (action == null) {
-                return;
-            }
-
-            Uri data = intent.getData();
-            if (data == null) {
-                return;
-            }
-
-            String path = data.getPath();
-
-            if (Intent.ACTION_MEDIA_MOUNTED.equals(action)) {
-                SLogs.d("Storage", "mounted: " + path);//mounted: /storage/67DA-5855
-                notifyMountChanged(action, path);
-                // Re-check on mount as well: the volume may be the one we lost earlier, in which
-                // case the "unavailable" prompt has to disappear again.
-                checkOfflineRootAvailable();
-            } else if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)) {
-                SLogs.d("Storage", "unmounted: " + path);//unmounted: /storage/67DA-5855
-                notifyMountChanged(action, path);
-                checkOfflineRootAvailable();
-            } else if (Intent.ACTION_MEDIA_REMOVED.equals(action)) {
-                SLogs.d("Storage", "removed: " + path);//removed: /storage/67DA-5855
-                notifyMountChanged(action, path);
-                checkOfflineRootAvailable();
-            }
-        }
-    };
-
-    private AlertDialog offlineRootUnavailableDialog;
-
-    /**
-     * Checks whether the offline file root is still available, and prompts the user to
-     * select a new cache directory when it is not.
-     */
-    private void checkOfflineRootAvailable() {
-        if (isOfflineRootAvailable()) {
-            if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
-                offlineRootUnavailableDialog.dismiss();
-            }
-            return;
-        }
-
-        showOfflineRootUnavailableDialog();
-    }
-
-    /**
-     * The availability of the offline root is decided in one place, so the prompt and the actual
-     * storage code can never disagree.
-     */
-    private boolean isOfflineRootAvailable() {
-        String customDir = AppDataManager.getCustomStorageDir();
-        if (!TextUtils.isEmpty(customDir) && !PermissionUtil.hasStoragePermission(this)) {
-            return false;
-        }
-
-        return StorageManager.getInstance().isConfiguredMediaRootAvailable();
-    }
-
-    private void showOfflineRootUnavailableDialog() {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-
-        if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
-            return;
-        }
-
-        offlineRootUnavailableDialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.offline_root_unavailable_title)
-                .setMessage(R.string.offline_root_unavailable_message)
-                .setCancelable(false)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.offline_root_unavailable_action,
-                        (dialog, which) -> selectNavigationItem(R.id.tabs_settings))
-                .show();
-    }
-
-    private void notifyMountChanged(String action, String path) {
-        BusHelper.getMediaMountObserver().post(action + "-" + path);
-    }
-
-    /**
-     * Stop observing
-     */
-    public void stopWatching() {
-        unregisterReceiver(storageReceiver);
+    @Override
+    protected void selectOfflineRoot() {
+        selectNavigationItem(R.id.tabs_settings);
     }
 
 }

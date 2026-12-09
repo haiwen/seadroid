@@ -52,6 +52,7 @@ import com.seafile.seadroid2.enums.FeatureDataSource;
 import com.seafile.seadroid2.enums.NetworkMode;
 import com.seafile.seadroid2.enums.ObjSelectType;
 import com.seafile.seadroid2.framework.datastore.StorageManager;
+import com.seafile.seadroid2.framework.datastore.sp.AppDataManager;
 import com.seafile.seadroid2.framework.datastore.sp_livedata.AlbumBackupSharePreferenceHelper;
 import com.seafile.seadroid2.framework.datastore.sp_livedata.FolderBackupSharePreferenceHelper;
 import com.seafile.seadroid2.framework.file_monitor.FileDaemonServiceManager;
@@ -1490,11 +1491,42 @@ public class TabSettings2Fragment extends RenameSharePreferenceFragmentCompat {
     }
 
     private void loadCacheLocationPrefInfo() {
-        if (cacheLocationPref != null) {
-            // Show the real cache root, which is always the app-owned directory under the
-            // directory the user picked.
-            cacheLocationPref.setSummary(StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath());
+        if (cacheLocationPref == null) {
+            return;
         }
+
+        String customDir = AppDataManager.getCustomStorageDir();
+        if (TextUtils.isEmpty(customDir)) {
+            // App default location: show a friendly label instead of the long system path.
+            cacheLocationPref.setSummary(R.string.internal_storage);
+            return;
+        }
+
+        // Custom location: show only "<parent>/Seafile", not the full absolute path.
+        File cacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
+        String parentName = getParentDirName(cacheRoot);
+        if (TextUtils.isEmpty(parentName)) {
+            cacheLocationPref.setSummary(StorageManager.APP_MEDIA_DIR_NAME);
+        } else {
+            cacheLocationPref.setSummary(Utils.pathJoin(parentName, StorageManager.APP_MEDIA_DIR_NAME));
+        }
+    }
+
+    /**
+     * Name of the directory that contains the cache root, or an empty string when there is no
+     * usable name (for example when the parent is a volume root).
+     */
+    private String getParentDirName(File cacheRoot) {
+        if (cacheRoot == null) {
+            return "";
+        }
+
+        File parent = cacheRoot.getParentFile();
+        if (parent == null) {
+            return "";
+        }
+
+        return parent.getName();
     }
 
     private void changeStorageLocation(List<String> paths) {

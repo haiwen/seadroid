@@ -852,6 +852,43 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     }
 
     /**
+     * Creates the app-owned cache root when it is missing, and confirms that it really is a
+     * writable directory afterwards.
+     * <p>
+     * Verifying only the container is not enough: a regular file named
+     * {@link #APP_MEDIA_DIR_NAME} inside a perfectly writable container passes such a check, and
+     * the cache root can then never be created. Callers that wipe the old cache before using the
+     * new root must call this first, so a failure leaves the old files and records untouched.
+     * <p>
+     * Only the app-owned directory is created; nothing is deleted or moved.
+     *
+     * @return {@code true} only when the cache root is a writable directory afterwards.
+     */
+    public static boolean prepareAppMediaRoot(File mediaRoot) {
+        if (!isAppMediaRoot(mediaRoot)) {
+            return false;
+        }
+
+        // isAppMediaRoot() only requires the parent to exist, but it must also be a writable
+        // directory before anything can be created inside it.
+        if (!isBaseDirUsable(mediaRoot.getParentFile())) {
+            return false;
+        }
+
+        if (mediaRoot.exists()) {
+            // Whatever occupies the name is only usable when it really is a writable directory.
+            return mediaRoot.isDirectory() && mediaRoot.canWrite();
+        }
+
+        if (!mediaRoot.mkdirs()) {
+            // Another process may have created it concurrently: only a directory is acceptable.
+            return mediaRoot.isDirectory() && mediaRoot.canWrite();
+        }
+
+        return mediaRoot.canWrite();
+    }
+
+    /**
      * Deletes cache directory under a specific account<br>
      * remember to clear cache from database after called this method
      */
