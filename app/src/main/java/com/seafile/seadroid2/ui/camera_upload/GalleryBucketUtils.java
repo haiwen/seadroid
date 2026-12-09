@@ -15,6 +15,7 @@ import com.blankj.utilcode.util.CollectionUtils;
 import com.seafile.seadroid2.framework.datastore.StorageManager;
 import com.seafile.seadroid2.framework.util.SLogs;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -139,7 +140,7 @@ public class GalleryBucketUtils {
             return buckets;
         }
 
-        String localCacheAbsPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File localCacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
 
         try {
             while (cursor.moveToNext()) {
@@ -161,7 +162,7 @@ public class GalleryBucketUtils {
 
                 // ignore buckets created by Seadroid
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA));
-                if (localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (StorageManager.isPathInside(localPath, localCacheRoot)) {
                     continue;
                 }
 
@@ -202,7 +203,7 @@ public class GalleryBucketUtils {
             return buckets;
         }
 
-        String localCacheAbsPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File localCacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
 
         try {
             while (cursor.moveToNext()) {
@@ -224,7 +225,7 @@ public class GalleryBucketUtils {
 
                 // ignore buckets created by Seadroid
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA));
-                if (localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (StorageManager.isPathInside(localPath, localCacheRoot)) {
                     continue;
                 }
 
@@ -261,7 +262,7 @@ public class GalleryBucketUtils {
             return buckets;
         }
 
-        String localCacheAbsPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File localCacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
 
         try {
             while (cursor.moveToNext()) {
@@ -286,7 +287,7 @@ public class GalleryBucketUtils {
                 b.isCameraBucket = CAMERA_BUCKET_NAMES_LIST.contains(b.bucketName.toUpperCase());
 
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA));
-                if (excludeSeafileCache && localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (excludeSeafileCache && StorageManager.isPathInside(localPath, localCacheRoot)) {
                     continue;
                 }
 
@@ -332,7 +333,7 @@ public class GalleryBucketUtils {
             return buckets;
         }
 
-        String localCacheAbsPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File localCacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
 
         try {
             while (cursor.moveToNext()) {
@@ -357,7 +358,7 @@ public class GalleryBucketUtils {
                 b.isCameraBucket = CAMERA_BUCKET_NAMES_LIST.contains(b.bucketName.toUpperCase());
 
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA));
-                if (excludeSeafileCache && localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (excludeSeafileCache && StorageManager.isPathInside(localPath, localCacheRoot)) {
                     continue;
                 }
 

@@ -695,10 +695,12 @@
     <string name="settings_select_backup_folder_title">Select folder</string>
     <string name="offline_root_select_title">Select cache directory</string>
     <string name="offline_root_same_dir">This is already the current cache directory</string>
+    <string name="offline_root_overlaps_old">This directory overlaps the current cache directory. Please choose a different one.</string>
     <string name="offline_root_dir_unavailable">The selected directory is not available</string>
     <string name="offline_root_not_writable">The selected directory is not writable</string>
     <string name="offline_root_switch_success">Cache directory changed</string>
     <string name="offline_root_switch_failed">Failed to change the cache directory</string>
+    <string name="offline_root_switch_partial">Cache directory changed, but the old directory could not be fully cleaned and will be retried later</string>
     <string name="offline_root_switch_confirm_title">Change cache directory</string>
     <string name="offline_root_switch_confirm_message">All offline files and cache records on this device will be deleted. You need to download them again. Change anyway?</string>
     <string name="offline_root_unavailable_title">Offline files unavailable</string>

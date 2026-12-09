@@ -11,6 +11,8 @@ import android.text.format.Formatter;
 import android.util.Log;
 import android.util.Pair;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.os.EnvironmentCompat;
 
 import com.seafile.seadroid2.R;
@@ -28,6 +30,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * This class decides where to store Seadroid's data in the file system.
@@ -108,7 +111,8 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
         }
 
         // /storage/emulated/0/Android/media/package/Seafile/
-        classic.mediaPath = new File(rootPath + "/Seafile/");
+        // Same shape as the custom location: <base>/<app-owned dir>.
+        classic.mediaPath = getCustomMediaRoot(rootPath);
 
         // /storage/emulated/0/Android/data/package/cache
         File[] externalCacheDirs = getDefaultAppCacheDir();
@@ -335,8 +339,9 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
             return;
         }
 
-        File newMediaDir = newLocation.mediaPath;
-        if (newLocation.mediaPath == null || !EnvironmentCompat.getStorageState(newMediaDir).equals(Environment.MEDIA_MOUNTED)) {
+        // Keep the same shape as the custom location: every base holds one app-owned directory.
+        File newMediaDir = ensureAppMediaDir(newLocation.mediaPath);
+        if (newMediaDir == null || !EnvironmentCompat.getStorageState(newMediaDir).equals(Environment.MEDIA_MOUNTED)) {
             Toasts.show(R.string.not_available);
             SLogs.d(DEBUG_TAG, "Selected storage dir is unavailable! ", id + "");
             return;
@@ -349,20 +354,42 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
         }
 
         if (oldLocation != null) {
+            // Both volumes can resolve to the same app-owned root; copying and then clearing
+            // would then delete the very files this method is supposed to keep.
+            if (isSameOrNested(newMediaDir, getConfiguredMediaRoot())) {
+                SLogs.d(DEBUG_TAG, "old and new cache root are the same, nothing to move");
+                AppDataManager.writeStorageDirId(id);
+                return;
+            }
+
             try {
                 // move cached files from old location to new location (might take a while)
                 List<Account> list = SupportAccountManager.getInstance().getAccountList();
                 for (Account account : list) {
                     //default account media dir
                     String accDir = DataManager.getAccountMediaDir(account);
+                    if (TextUtils.isEmpty(accDir)) {
+                        continue;
+                    }
+
                     File oldAccountDir = new File(accDir);
+
+                    // Never copy anything located outside the app-owned cache root.
+                    if (!isPathInside(accDir, getConfiguredMediaRoot())) {
+                        SLogs.d(DEBUG_TAG, "skip account dir outside the app media root: " + accDir);
+                        continue;
+                    }
 
                     if (oldAccountDir.isDirectory()) {
                         FileUtils.copyDirectoryToDirectory(oldAccountDir, newMediaDir);
                     }
                 }
 
-                notifyAndroidGalleryDirectoryChange(FileUtils.listFiles(newMediaDir, null, true));
+                // The directory is created on demand, so it may not exist yet and listFiles()
+                // would throw. A failure here must never abort the switch.
+                if (newMediaDir.exists()) {
+                    notifyAndroidGalleryDirectoryChange(FileUtils.listFiles(newMediaDir, null, true));
+                }
 
             } catch (Exception e) {
                 SLogs.e(DEBUG_TAG, "Could not move cache to new location", e.getMessage());
@@ -420,19 +447,170 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     }
 
     /**
+     * The single app-owned directory name.
+     * <p>
+     * RULE: the offline cache root itself must always be a directory named {@code Seafile}, no
+     * matter which directory the user picked. Everything Seafile writes (offline files, temp
+     * files, thumbnails) lives inside that directory, and every destructive operation is limited
+     * to that directory. Nothing outside it may ever be deleted, emptied or moved.
+     * <p>
+     * The directory the user picked is only a container owned by the user; it is created when
+     * needed but otherwise left completely untouched.
+     */
+    public static final String APP_MEDIA_DIR_NAME = "Seafile";
+
+    /**
+     * Outcome of a cache cleanup, so callers can report what really happened instead of
+     * always claiming success.
+     */
+    public enum CleanupResult {
+        /** The app-owned cache root was deleted. */
+        CLEANED,
+        /** There was nothing to delete. */
+        NOT_PRESENT,
+        /** The volume holding the cache root is not reachable right now. */
+        UNAVAILABLE,
+        /** The cache root is reachable but could not be deleted. */
+        FAILED
+    }
+
+    /**
+     * Resolves the cache root for a directory picked by the user.
+     * <p>
+     * The picked directory is ALWAYS treated as a container, never as the cache root itself:
+     * the cache root is {@code <pickedDir>/Seafile}, created on demand and reused when it
+     * already exists. This holds even when the picked directory is itself called
+     * {@code Seafile} (that yields {@code Seafile/Seafile}), so the rule stays unconditional and
+     * no user file can ever end up directly in the cache root by accident.
+     *
+     * @return the cache root, or {@code null} when no directory was given.
+     */
+    public static File getCustomMediaRoot(String userSelectedDir) {
+        if (userSelectedDir == null || userSelectedDir.isEmpty()) {
+            return null;
+        }
+        return new File(new File(userSelectedDir), APP_MEDIA_DIR_NAME);
+    }
+
+    /**
+     * Normalises an <em>internal</em> path that may already point at the cache root, so internal
+     * code paths never end up with a nested {@code Seafile/Seafile}.
+     * <p>
+     * Use {@link #getCustomMediaRoot(String)} for directories picked by the user; this method is
+     * only for paths that already carry the app directory, such as a storage location's
+     * {@code mediaPath}.
+     */
+    public static File ensureAppMediaDir(File baseDir) {
+        if (baseDir == null) {
+            return null;
+        }
+        if (APP_MEDIA_DIR_NAME.equals(baseDir.getName())) {
+            return baseDir;
+        }
+        return new File(baseDir, APP_MEDIA_DIR_NAME);
+    }
+
+    /**
+     * Whether the given directory can be used as a base for the app-owned cache root.
+     */
+    public static boolean isBaseDirUsable(File baseDir) {
+        return baseDir != null && baseDir.exists() && baseDir.isDirectory() && baseDir.canWrite();
+    }
+
+    /**
      * Return the base directory for media storage to be used in Seadroid.
      * <p>
      * It guaranties to always return a valid directory.
      * However, this directory might change at runtime, So it should never be cached.
+     * <p>
+     * The returned directory is always the app-owned {@code Seafile} directory, never the
+     * directory chosen by the user.
      *
      * @return the base directory for media storage to be used in Seadroid.
      */
     public final File getMediaDir() {
+        return getDirectoryCreateIfNeeded(getConfiguredMediaRoot());
+    }
+
+    /**
+     * Same as {@link #getMediaDir()} but never creates anything on disk.
+     */
+    public final File getConfiguredMediaRoot() {
         String customDir = AppDataManager.getCustomStorageDir();
         if (!TextUtils.isEmpty(customDir)) {
-            return getDirectoryCreateIfNeeded(new File(customDir));
+            File root = getCustomMediaRoot(customDir);
+            if (root != null) {
+                return root;
+            }
         }
-        return getDirectoryCreateIfNeeded(getSelectedStorageLocation().mediaPath);
+        return ensureAppMediaDir(getSelectedStorageLocation().mediaPath);
+    }
+
+    /**
+     * Whether the offline cache root can be used right now. Does not create any directory.
+     */
+    public final boolean isConfiguredMediaRootAvailable() {
+        String customDir = AppDataManager.getCustomStorageDir();
+        if (!TextUtils.isEmpty(customDir)) {
+            if (!isBaseDirUsable(new File(customDir))) {
+                return false;
+            }
+            File root = getCustomMediaRoot(customDir);
+            return root != null && (!root.exists() || (root.isDirectory() && root.canWrite()));
+        }
+
+        Location location = lookupStorageLocation(AppDataManager.readStorageDirId());
+        if (location == null || location.mediaPath == null) {
+            return true;
+        }
+        File parent = location.mediaPath.getParentFile();
+        return parent != null && parent.exists() && parent.canWrite();
+    }
+
+    /**
+     * Whether {@code path} lives inside (or equals) {@code root}, comparing whole path segments
+     * so that {@code /a/bc} is not considered to be inside {@code /a/b}.
+     */
+    public static boolean isPathInside(String path, File root) {
+        if (path == null || path.isEmpty() || root == null) {
+            return false;
+        }
+
+        String canonicalPath = canonicalPath(new File(path));
+        String canonicalRoot = canonicalPath(root);
+        if (canonicalPath == null || canonicalRoot == null) {
+            return false;
+        }
+
+        if (canonicalPath.equals(canonicalRoot)) {
+            return true;
+        }
+
+        String prefix = canonicalRoot.endsWith(File.separator) ? canonicalRoot : canonicalRoot + File.separator;
+        return canonicalPath.startsWith(prefix);
+    }
+
+    /**
+     * Whether the two directories are the same directory, or one is nested inside the other.
+     */
+    public static boolean isSameOrNested(File first, File second) {
+        if (first == null || second == null) {
+            return false;
+        }
+
+        return isPathInside(first.getAbsolutePath(), second)
+                || isPathInside(second.getAbsolutePath(), first);
+    }
+
+    private static String canonicalPath(File file) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            return file.getCanonicalPath();
+        } catch (Exception e) {
+            return file.getAbsolutePath();
+        }
     }
 
     public Location lookupStorageLocation(int id) {
@@ -576,51 +754,101 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
     }
 
     /**
-     * Deletes full cache
+     * Deletes the app-owned offline cache directory.
      * remember to clear cache from database after called this method
+     * <p>
+     * Only {@code <base>/Seafile} is ever deleted. The directory picked by the user is treated as
+     * a container owned by the user and is left untouched.
      */
-    public final void clearMedia() {
-        File mediaDir = getMediaDir();
-        if (mediaDir != null && mediaDir.exists() && mediaDir.isDirectory()) {
-            Collection<File> fileList = null;
-            try {
-                fileList = FileUtils.listFiles(mediaDir, null, true);
-            } catch (Exception e) {
-                Log.e(DEBUG_TAG, "clearMedia listFiles failed: " + e.getMessage());
-            }
-
-            FileUtils.deleteQuietly(mediaDir);
-
-            if (fileList != null) {
-                notifyAndroidGalleryDirectoryChange(fileList);
-            }
-        }
+    public final CleanupResult clearMedia() {
+        return deleteAppMediaRoot();
     }
 
     /**
      * Deletes full cache
      * remember to clear cache from database after called this method
      */
-    public final void clearAllCache() {
-        File mediaDir = getMediaDir();
-        if (mediaDir != null && mediaDir.exists() && mediaDir.isDirectory()) {
-            Collection<File> fileList = null;
-            try {
-                fileList = FileUtils.listFiles(mediaDir, null, true);
-            } catch (Exception e) {
-                Log.e(DEBUG_TAG, "clearAllCache listFiles failed: " + e.getMessage());
-            }
+    public final CleanupResult clearAllCache() {
+        CleanupResult result = deleteAppMediaRoot();
 
-            FileUtils.deleteQuietly(mediaDir);
-
-            if (fileList != null) {
-                notifyAndroidGalleryDirectoryChange(fileList);
-            }
-        }
         FileUtils.deleteQuietly(getTakeCameraDir());
         FileUtils.deleteQuietly(getGlideCacheDir());
         FileUtils.deleteQuietly(getJsonCacheDir());
         FileUtils.deleteQuietly(getTempDir());
+
+        return result;
+    }
+
+    /**
+     * Deletes the app-owned cache root returned by {@link #getConfiguredMediaRoot()} and nothing
+     * else. Refuses to recurse into a directory that is not the app-owned one, so a misconfigured
+     * base directory can never wipe user data.
+     */
+    private CleanupResult deleteAppMediaRoot() {
+        File mediaDir = getConfiguredMediaRoot();
+        if (mediaDir == null) {
+            return CleanupResult.FAILED;
+        }
+
+        if (!isAppMediaRoot(mediaDir)) {
+            SLogs.e(DEBUG_TAG, "refuse to clean a directory that is not the app media root: " + mediaDir.getAbsolutePath());
+            return CleanupResult.FAILED;
+        }
+
+        // The volume may be unmounted, or the directory was never created yet.
+        File parent = mediaDir.getParentFile();
+        if (parent != null && !parent.exists()) {
+            return CleanupResult.UNAVAILABLE;
+        }
+
+        if (!mediaDir.exists()) {
+            return CleanupResult.NOT_PRESENT;
+        }
+
+        if (!mediaDir.isDirectory()) {
+            return CleanupResult.FAILED;
+        }
+
+        Collection<File> fileList = null;
+        try {
+            fileList = FileUtils.listFiles(mediaDir, null, true);
+        } catch (Exception e) {
+            Log.e(DEBUG_TAG, "clean media dir listFiles failed: " + e.getMessage());
+            return CleanupResult.FAILED;
+        }
+
+        boolean deleted = FileUtils.deleteQuietly(mediaDir);
+
+        if (fileList != null) {
+            notifyAndroidGalleryDirectoryChange(fileList);
+        }
+
+        if (deleted && !mediaDir.exists()) {
+            return CleanupResult.CLEANED;
+        }
+
+        // Partially deleted or blocked by the file system.
+        return mediaDir.exists() ? CleanupResult.FAILED : CleanupResult.CLEANED;
+    }
+
+    /**
+     * Guard for every destructive operation.
+     * <p>
+     * The target must be a directory named {@link #APP_MEDIA_DIR_NAME} whose parent exists, so a
+     * missing volume (or a bogus path) can never be treated as a cache root that is safe to wipe.
+     * A path without a parent - such as a bare {@code Seafile} relative directory - is refused.
+     */
+    public static boolean isAppMediaRoot(File dir) {
+        if (dir == null) {
+            return false;
+        }
+
+        if (!APP_MEDIA_DIR_NAME.equals(dir.getName())) {
+            return false;
+        }
+
+        File parent = dir.getParentFile();
+        return parent != null && parent.exists();
     }
 
     /**
@@ -652,7 +880,9 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * @return
      */
     public final long getUsedSpace() {
-        File mediaDir = getMediaDir();
+        // Use the non-creating accessor: a size query must not create directories on disk, and
+        // must not resurrect an app-owned root the user just cleared.
+        File mediaDir = getConfiguredMediaRoot();
 
         if (mediaDir == null || !mediaDir.exists() || !mediaDir.isDirectory()) return 0L;
 
@@ -660,6 +890,99 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
             return FileUtils.sizeOfDirectory(mediaDir);
         } catch (Exception e) {
             return 0L;
+        }
+    }
+
+    /**
+     * Serialises "switch the offline cache root" against "commit an offline cache record".
+     * <p>
+     * A plain "is the path still the current one?" check cannot close the race: a download may
+     * pass the check and then be preempted before its database insert, while the switch clears the
+     * table and stores the new root. Both sides therefore share this lock and a generation counter:
+     * <ul>
+     *     <li>a transfer captures a generation when it starts downloading;</li>
+     *     <li>committing a cache record holds the lock and is rejected once the generation moved on;
+     *     </li>
+     *     <li>the switch holds the same lock for "clear files, clear table, store the new root", so
+     *     no record can slip in between those steps.</li>
+     * </ul>
+     * The lock is never held across network IO, so it cannot deadlock with a transfer.
+     */
+    public static final class SwitchGuard {
+
+        private final ReentrantLock lock = new ReentrantLock();
+
+        private volatile long generation = 0L;
+
+        private SwitchGuard() {
+        }
+
+        public static SwitchGuard getInstance() {
+            return Holder.INSTANCE;
+        }
+
+        private static final class Holder {
+            private static final SwitchGuard INSTANCE = new SwitchGuard();
+        }
+
+        /**
+         * The generation a transfer should capture when it starts.
+         */
+        public long currentGeneration() {
+            return generation;
+        }
+
+        /**
+         * Runs a root switch as one critical section and invalidates every in-flight transfer.
+         * <p>
+         * The body must not perform network IO. Any exception thrown by the body propagates, but the
+         * generation is still bumped so that no stale record can be committed afterwards.
+         */
+        public void runSwitch(@NonNull Runnable body) {
+            lock.lock();
+            try {
+                // Invalidate transfers that are already past their own start point first, so that
+                // they see the new generation as soon as they try to commit.
+                generation++;
+
+                body.run();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        /**
+         * Runs {@code commit} only when the cache root did not change since {@code generation} was
+         * captured. The check and the commit are atomic with respect to
+         * {@link #runSwitch(Runnable)}.
+         *
+         * @return {@code true} when the commit ran.
+         */
+        public boolean commitIfCurrent(long generation, @NonNull Runnable commit) {
+            lock.lock();
+            try {
+                if (this.generation != generation) {
+                    // Logging stays in the caller: this guard must stay free of Android APIs so the
+                    // contract can be verified with a plain JVM test.
+                    return false;
+                }
+
+                commit.run();
+                return true;
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        /**
+         * Convenience wrapper that tolerates a {@code null} guard, so call sites stay short.
+         */
+        public static boolean commit(@Nullable SwitchGuard guard, long generation, @NonNull Runnable commit) {
+            if (guard == null) {
+                commit.run();
+                return true;
+            }
+            return guard.commitIfCurrent(generation, commit);
         }
     }
 

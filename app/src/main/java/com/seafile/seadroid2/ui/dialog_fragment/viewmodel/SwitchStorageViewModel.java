@@ -13,7 +13,6 @@ import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.service.BackupThreadExecutor;
 import com.seafile.seadroid2.framework.util.SLogs;
-import com.seafile.seadroid2.framework.util.Utils;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 
 import org.apache.commons.io.FileUtils;
@@ -60,25 +59,45 @@ public class SwitchStorageViewModel extends BaseViewModel {
                     return;
                 }
 
-                File newMediaDir = newLocation.mediaPath;
+                // The app-owned cache root is always <base>/Seafile.
+                File newMediaDir = StorageManager.ensureAppMediaDir(newLocation.mediaPath);
 
                 try {
+                    // Both volumes can resolve to the same app-owned root (e.g. two ids pointing
+                    // at one mount). In that case there is nothing to move, and clearing would
+                    // destroy the data we are supposed to keep.
+                    File currentRoot = StorageManager.getInstance().getConfiguredMediaRoot();
+                    if (StorageManager.isSameOrNested(newMediaDir, currentRoot)) {
+                        SLogs.d("old and new cache root are the same, nothing to move");
+                        AppDataManager.writeStorageDirId(newLocation.id);
+                        emitter.onSuccess(true);
+                        return;
+                    }
+
                     // move cached files from old location to new location (might take a while)
                     List<Account> list = SupportAccountManager.getInstance().getAccountList();
                     for (Account account : list) {
 
                         String specialAccountCurrentMediaDir = DataManager.getAccountMediaDir(account);
+                        if (specialAccountCurrentMediaDir == null) {
+                            continue;
+                        }
+
+                        // Only ever copy from inside the app-owned root.
+                        if (!StorageManager.isPathInside(specialAccountCurrentMediaDir,
+                                StorageManager.getInstance().getConfiguredMediaRoot())) {
+                            SLogs.d("skip account dir outside the app media root");
+                            continue;
+                        }
+
                         File oldAccountDir = new File(specialAccountCurrentMediaDir);
                         if (!oldAccountDir.exists()) {
                             SLogs.d("oldAccountDir not exist");
                             continue;
                         }
 
-                        String newDir = Utils.pathJoin(newMediaDir.getAbsolutePath(), "Seafile");
-                        File newAccountDir = new File(newDir);
-
                         if (!oldAccountDir.isFile()) {
-                            FileUtils.copyDirectoryToDirectory(oldAccountDir, newAccountDir);
+                            FileUtils.copyDirectoryToDirectory(oldAccountDir, newMediaDir);
                         }
                     }
 

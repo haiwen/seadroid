@@ -95,9 +95,8 @@ public class FolderScanHelper {
             return backupableCount;
         }
 
-        //skip folder: /storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)/
-        String ignorePath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        ignorePath = Utils.getParentPath(ignorePath);
+        // Skip the app-owned cache root itself, which holds offline files and not user content.
+        String ignorePath = StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath();
 
         RepoModel repoModel = repoModels.get(0);
         Stopwatch stopwatch = null;
@@ -139,9 +138,8 @@ public class FolderScanHelper {
             return SeafException.SUCCESS;
         }
 
-        //skip folder: /storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)/
-        String ignorePath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        ignorePath = Utils.getParentPath(ignorePath);
+        // Skip the app-owned cache root itself, which holds offline files and not user content.
+        String ignorePath = StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath();
 
         RepoModel repoModel = repoModels.get(0);
 
@@ -420,10 +418,17 @@ public class FolderScanHelper {
                     continue;
                 }
 
+                // Prune the app-owned cache root here, at the directory level. Checking only
+                // files below would still walk the whole offline cache (potentially gigabytes)
+                // whenever the user picks a backup folder that contains the cache root.
+                if (StorageManager.isPathInside(file.getAbsolutePath(), new File(ignorePath))) {
+                    continue;
+                }
+
                 if (file.isDirectory()) {
                     stack.push(file);
                 } else {
-                    processFile(file, filePathList, ignorePath, lastScanTime);
+                    processFile(file, filePathList, lastScanTime);
                 }
             }
         }
@@ -431,13 +436,7 @@ public class FolderScanHelper {
         return filePathList;
     }
 
-    private static void processFile(File file, List<File> filePathList, String ignorePath, long lastScanTime) {
-        String fPath = file.getAbsolutePath();
-
-        if (fPath.startsWith(ignorePath)) {
-            return;
-        }
-
+    private static void processFile(File file, List<File> filePathList, long lastScanTime) {
         if (TextUtils.isEmpty(file.getName())) {
             return;
         }

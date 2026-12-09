@@ -107,9 +107,13 @@ public class SettingsFragmentViewModel extends BaseViewModel {
 
     /**
      * Changes the cache directory.
-     * <p>All transfers and file monitoring are stopped first. All offline cache records and
-     * files in the old directory are deleted, then the selected directory becomes the new
-     * media root.
+     * <p>
+     * The app-owned cache root is always {@code <userSelectedDir>/Seafile}. The directory picked by
+     * the user is only ever used as a container: it is created if needed, but never deleted,
+     * emptied or moved.
+     * <p>
+     * Switching is refused when the new base overlaps the directory about to be cleaned, because
+     * {@code clearMedia()} would otherwise delete the directory the user just selected.
      */
     public void modifyStorageLocation(Context context, String newStoragePath) {
         if (TextUtils.isEmpty(newStoragePath)) {
@@ -127,9 +131,27 @@ public class SettingsFragmentViewModel extends BaseViewModel {
             return;
         }
 
-        String currentPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        if (TextUtils.equals(newStoragePath, currentPath)) {
+        String currentBase = AppDataManager.getCustomStorageDir();
+        String newBasePath = newStorageFolder.getAbsolutePath();
+
+        // The picked directory is only a container; the cache root is always its "Seafile"
+        // child, created on demand or reused when it already exists.
+        File currentRoot = StorageManager.getInstance().getConfiguredMediaRoot();
+        File newRoot = StorageManager.getCustomMediaRoot(newBasePath);
+
+        // Same container picked again, ignoring a trailing separator or a parent shortcut.
+        if (!TextUtils.isEmpty(currentBase)
+                && TextUtils.equals(new File(currentBase).getAbsolutePath(), newBasePath)) {
             Toasts.show(R.string.offline_root_same_dir);
+            return;
+        }
+
+        // Neither the new container nor the new cache root may contain, or sit inside, what is
+        // about to be cleaned; otherwise clearMedia() would delete the directory just selected.
+        if (currentRoot != null
+                && (StorageManager.isSameOrNested(newRoot, currentRoot)
+                || StorageManager.isSameOrNested(newStorageFolder, currentRoot))) {
+            Toasts.show(R.string.offline_root_overlaps_old);
             return;
         }
 
@@ -148,20 +170,29 @@ public class SettingsFragmentViewModel extends BaseViewModel {
                 }
 
                 try {
-                    // Try to clean files in the old cache directory if available
-                    try {
-                        StorageManager.getInstance().clearMedia();
-                    } catch (Exception e) {
-                        SafeLogs.e("clear old media dir failed: " + e.getMessage());
+                    final StorageManager.CleanupResult[] cleanupResult = new StorageManager.CleanupResult[1];
+
+                    // Files, records and the new root are swapped as one critical section, so a
+                    // transfer that already owns the old root cannot commit a stale record later.
+                    StorageManager.SwitchGuard.getInstance().runSwitch(() -> {
+                        cleanupResult[0] = StorageManager.getInstance().clearMedia();
+
+                        AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
+
+                        // Persist the container directory exactly as picked; the cache root is
+                        // always its "Seafile" child, resolved by getCustomMediaRoot().
+                        AppDataManager.writeCustomStorageDir(newBasePath);
+                        StorageManager.resetInstance();
+                        StorageManager.getInstance().getMediaDir().mkdirs();
+                    });
+
+                    if (cleanupResult[0] == StorageManager.CleanupResult.UNAVAILABLE) {
+                        SafeLogs.d("old cache root is unreachable, it will be cleaned next time it is mounted");
+                    } else if (cleanupResult[0] == StorageManager.CleanupResult.FAILED) {
+                        SafeLogs.e("old cache root could not be fully deleted: " + currentRoot);
                     }
 
-                    // Delete all offline cache records
-                    AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
-
-                    AppDataManager.writeCustomStorageDir(newStoragePath);
-                    StorageManager.resetInstance();
-                    StorageManager.getInstance().getMediaDir().mkdirs();
-                    emitter.onSuccess(true);
+                    emitter.onSuccess(cleanupResult[0] != StorageManager.CleanupResult.FAILED);
                 } catch (Exception e) {
                     SafeLogs.e("modify storage location failed: " + e.getMessage());
                     emitter.onError(e);
@@ -174,7 +205,14 @@ public class SettingsFragmentViewModel extends BaseViewModel {
             public void accept(Boolean aBoolean) {
                 getSecondRefreshLiveData().setValue(false);
                 BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
-                Toasts.show(R.string.offline_root_switch_success);
+
+                if (Boolean.TRUE.equals(aBoolean)) {
+                    Toasts.show(R.string.offline_root_switch_success);
+                } else {
+                    // The new root is active, but the old one is still on disk. Say so instead of
+                    // reporting a clean switch.
+                    Toasts.show(R.string.offline_root_switch_partial);
+                }
                 getModifyStorageLocationLiveData().setValue(true);
             }
         }, new Consumer<Throwable>() {

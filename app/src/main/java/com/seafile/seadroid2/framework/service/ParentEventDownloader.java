@@ -14,6 +14,7 @@ import com.seafile.seadroid2.enums.SaveTo;
 import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.StorageManager;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpManager;
@@ -89,6 +90,14 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
 
     private volatile boolean isStop = false;
 
+    private final StorageManager.SwitchGuard offlineRootGuard = StorageManager.SwitchGuard.getInstance();
+
+    /**
+     * Cache-root generation captured when the current model started downloading. A cached record
+     * is only committed while the root it was downloaded into is still the active one.
+     */
+    private volatile long offlineRootGeneration = offlineRootGuard.currentGeneration();
+
     /**
      * Stop downloading the model
      * <p>
@@ -119,6 +128,10 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
             if (isStop) {
                 isStop = false;
             }
+
+            // Capture the root we are about to write into, so a switch that happens later can
+            // invalidate this model's cache record instead of it landing in the new root.
+            offlineRootGeneration = offlineRootGuard.currentGeneration();
 
             currentTransferModel = CloneUtils.deepClone(transferModel, TransferModel.class);
             SafeLogs.d(TAG, "transfer start, model:");
@@ -436,16 +449,33 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
         currentTransferModel.err_msg = TransferResult.TRANSMITTED.name();
         GlobalTransferCacheList.updateTransferModel(currentTransferModel);
 
-        if (currentTransferModel.save_to == SaveTo.DB) {
-            FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
-            String currentMediaDir = com.seafile.seadroid2.framework.datastore.StorageManager.getInstance().getMediaDir().getAbsolutePath();
-            if (transferEntity != null && transferEntity.target_path != null && transferEntity.target_path.startsWith(currentMediaDir)) {
-                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
-            } else {
-                SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because target_path does not belong to current media dir: "
-                        + (transferEntity != null ? transferEntity.target_path : null));
-            }
+        if (currentTransferModel.save_to != SaveTo.DB) {
+            return;
         }
+
+        FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
+        if (transferEntity == null || transferEntity.target_path == null) {
+            return;
+        }
+
+        // Committing must be atomic with respect to a cache-directory switch, otherwise this
+        // record can be inserted after the switch already cleared the table and the files.
+        if (offlineRootGeneration != offlineRootGuard.currentGeneration()) {
+            SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because the cache root changed while downloading: "
+                    + transferEntity.target_path);
+            return;
+        }
+
+        StorageManager.SwitchGuard.commit(offlineRootGuard, offlineRootGeneration, () -> {
+            String currentMediaDir = StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath();
+            if (!StorageManager.isPathInside(transferEntity.target_path, StorageManager.getInstance().getConfiguredMediaRoot())) {
+                SafeLogs.d(TAG, "updateToSuccess", "Skipping DB insert because target_path does not belong to current media root: "
+                        + transferEntity.target_path + ", current: " + currentMediaDir);
+                return;
+            }
+
+            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+        });
     }
 
 

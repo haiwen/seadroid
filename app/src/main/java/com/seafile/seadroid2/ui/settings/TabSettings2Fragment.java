@@ -77,7 +77,6 @@ import com.seafile.seadroid2.ui.dialog_fragment.CheckTransferringTaskDialogFragm
 import com.seafile.seadroid2.ui.dialog_fragment.ClearCacheDialogFragment;
 import com.seafile.seadroid2.ui.dialog_fragment.ClearPasswordDialogFragment;
 import com.seafile.seadroid2.ui.dialog_fragment.SignOutDialogFragment;
-import com.seafile.seadroid2.ui.dialog_fragment.SwitchStorageDialogFragment;
 import com.seafile.seadroid2.ui.dialog_fragment.listener.OnRefreshDataListener;
 import com.seafile.seadroid2.ui.folder_backup.FolderBackupConfigActivity;
 import com.seafile.seadroid2.ui.folder_backup.FolderBackupSelectedPathActivity;
@@ -474,8 +473,6 @@ public class TabSettings2Fragment extends RenameSharePreferenceFragmentCompat {
             });
         }
     }
-
-    private SwitchStorageDialogFragment dialogFragment;
 
     private void initCachePref() {
         // Clear cache
@@ -1494,7 +1491,9 @@ public class TabSettings2Fragment extends RenameSharePreferenceFragmentCompat {
 
     private void loadCacheLocationPrefInfo() {
         if (cacheLocationPref != null) {
-            cacheLocationPref.setSummary(StorageManager.getInstance().getMediaDir().getAbsolutePath());
+            // Show the real cache root, which is always the app-owned directory under the
+            // directory the user picked.
+            cacheLocationPref.setSummary(StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath());
         }
     }
 
@@ -1545,13 +1544,6 @@ public class TabSettings2Fragment extends RenameSharePreferenceFragmentCompat {
     };
 
     private void notifyMountChanged(boolean isMount) {
-        if (dialogFragment != null
-                && dialogFragment.getDialog() != null
-                && dialogFragment.getDialog().isShowing()
-                && dialogFragment.isAdded()) {
-            dialogFragment.dismiss();
-        }
-
         // send to main activity
         mainViewModel.getRestartFileSyncMonitorLiveData().setValue(true);
 

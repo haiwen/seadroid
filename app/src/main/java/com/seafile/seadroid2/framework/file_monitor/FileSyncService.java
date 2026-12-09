@@ -51,24 +51,20 @@ public class FileSyncService extends Service {
     private SupportFileAlterationMonitor fileMonitor;
 
     /**
+     * Paths that must never be treated as user content.
      * <p>
-     * Since the file download location of the app is located in the <b>/Android/</b> directory,
-     * special monitoring of this folder is required. When a change event occurs in the files in this folder,
-     * need to re-upload it, because the user may have edited the cached text file in the app.
-     * </p>
-     *
-     * <pre>
-     * {@code
-     * /storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)/Seafile
-     * /storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)
-     * /storage/emulated/0/Android/media
-     * /storage/emulated/0/Android
-     * }
-     * </pre>
+     * Index {@code 0} is always the app-owned cache root ({@code .../Seafile}). The remaining
+     * entries are its ancestors, which only exist for the default location
+     * ({@code /storage/emulated/0/Android/media/<pkg>/Seafile}); for a location picked by the user
+     * the ancestors are ordinary user directories and must not be ignored.
      */
     private final List<String> IGNORE_PATHS = new ArrayList<>();
 
-    private String TEMP_FILE_DIR = StorageManager.getInstance().getTempDir().getAbsolutePath();
+    /**
+     * Resolved lazily: reading the cache root during field initialization would happen before the
+     * storage configuration is ready and is not safe to do in a Service constructor.
+     */
+    private String TEMP_FILE_DIR;
 
     private final Handler mainThreadHandler = new Handler(Looper.getMainLooper());
 
@@ -91,29 +87,58 @@ public class FileSyncService extends Service {
     };
 
     /**
-     * TODO: Multiple cache directories
+     * Rebuilds the ignore list for the current cache root.
+     * <p>
+     * Index {@code 0} is always the app-owned cache root and is what {@link #doBackup(String, File)}
+     * and {@link #initFolderMonitorPath()} rely on. The ancestors are only appended while the root
+     * still lives under the app's own {@code /Android/media/<pkg>} directory; a user picked location
+     * is arbitrary, so its ancestors must never be skipped.
      */
     public void initIgnorePath() {
         if (!CollectionUtils.isEmpty(IGNORE_PATHS)) {
             return;
         }
 
-        // 0:/storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)/Seafile
-        String path = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        IGNORE_PATHS.add(path);
+        // 0: the app-owned cache root, e.g. .../Android/media/<pkg>/Seafile or <userDir>/Seafile
+        String root = StorageManager.getInstance().getConfiguredMediaRoot().getAbsolutePath();
+        IGNORE_PATHS.add(root);
 
-        // 1:/storage/emulated/0/Android/media/com.seafile.seadroid2
-        String appCacheDir = Utils.getParentPath(path);
-        IGNORE_PATHS.add(appCacheDir);
+        String parent = Utils.getParentPath(root);
+        if (!isAppOwnedAncestor(parent)) {
+            return;
+        }
+
+        // 1:/storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)
+        IGNORE_PATHS.add(parent);
 
         // 2:/storage/emulated/0/Android/media
-        String mediaCacheDir = Utils.getParentPath(appCacheDir);
+        String mediaCacheDir = Utils.getParentPath(parent);
         IGNORE_PATHS.add(mediaCacheDir);
 
         // 3:/storage/emulated/0/Android
         String androidCacheDir = Utils.getParentPath(mediaCacheDir);
         IGNORE_PATHS.add(androidCacheDir);
+    }
 
+    /**
+     * Whether {@code path} is the app's own directory under {@code /Android/media/<pkg>}.
+     * <p>
+     * Only such ancestors are safe to skip; ignoring ancestors of a user picked directory would
+     * silently drop that directory from both the file monitor and the folder backup scan, even
+     * though every offline file now lives in {@code <picked directory>/Seafile}.
+     */
+    private boolean isAppOwnedAncestor(String path) {
+        File[] mediaDirs = getExternalMediaDirs();
+        if (mediaDirs == null) {
+            return false;
+        }
+
+        for (File dir : mediaDirs) {
+            if (dir != null && path.equals(dir.getAbsolutePath())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -121,6 +146,9 @@ public class FileSyncService extends Service {
         super.onCreate();
 
         initIgnorePath();
+
+        // Part of IGNORE_PATHS init: the temp dir filter is used by every observer below.
+        TEMP_FILE_DIR = StorageManager.getInstance().getTempDir().getAbsolutePath();
 
         BusHelper.getCommonObserver().observeForever(offlineRootObserver);
 
@@ -249,7 +277,7 @@ public class FileSyncService extends Service {
     }
 
     private final FileFilter FILE_FILTER = file -> {
-        if (file.getAbsolutePath().startsWith(TEMP_FILE_DIR)) {
+        if (StorageManager.isPathInside(file.getAbsolutePath(), new File(TEMP_FILE_DIR))) {
             return false;
         }
 
@@ -281,18 +309,20 @@ public class FileSyncService extends Service {
     }
 
     private List<String> initFolderMonitorPath() {
+
+        boolean isFolderBackupEnable = FolderBackupSharePreferenceHelper.readBackupSwitch();
+        List<String> backupPathList = FolderBackupSharePreferenceHelper.readBackupPathsAsList();
+
         List<String> monitorPathList = new ArrayList<>();
-        boolean isEnable = FolderBackupSharePreferenceHelper.readBackupSwitch();
-        List<String> pathList = FolderBackupSharePreferenceHelper.readBackupPathsAsList();
-        if (!isEnable || CollectionUtils.isEmpty(pathList)) {
+        if (!isFolderBackupEnable || CollectionUtils.isEmpty(backupPathList)) {
             monitorPathList.add(IGNORE_PATHS.get(0));// local package dir
         } else {
             // if not found ignore path in the path list, add the first ignore path to the path list
-            boolean isFound = pathList.stream().anyMatch(IGNORE_PATHS::contains);
+            boolean isFound = backupPathList.stream().anyMatch(IGNORE_PATHS::contains);
             if (!isFound) {
-                pathList.add(IGNORE_PATHS.get(0));
+                backupPathList.add(IGNORE_PATHS.get(0));
             }
-            monitorPathList.addAll(pathList);
+            monitorPathList.addAll(backupPathList);
         }
         return monitorPathList;
     }
@@ -342,8 +372,11 @@ public class FileSyncService extends Service {
      * @see DataManager#createTempFile()
      */
     private void doBackup(String action, File file) {
-        // The file has changed: /storage/emulated/0/Android/media/com.seafile.seadroid2/Seafile
-        if (file.getAbsolutePath().startsWith(IGNORE_PATHS.get(0))) {
+        // The file has changed inside the app-owned cache root, e.g.
+        // /storage/emulated/0/Android/media/com.seafile.seadroid2/Seafile or <userDir>/Seafile.
+        // Compare whole path segments: with a user picked location the root is no longer nested
+        // inside /Android/, so a plain startsWith() also matches sibling directories.
+        if (StorageManager.isPathInside(file.getAbsolutePath(), new File(IGNORE_PATHS.get(0)))) {
             if ("change".equals(action)) {
                 onAppCacheFileChanged(file);
 

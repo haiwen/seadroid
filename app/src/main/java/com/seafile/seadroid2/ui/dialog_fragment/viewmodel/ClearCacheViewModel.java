@@ -21,7 +21,9 @@ public class ClearCacheViewModel extends BaseViewModel {
                 }
 
                 StorageManager storageManager = StorageManager.getInstance();
-                storageManager.clearAllCache();
+                // Only the app-owned "Seafile" directory is removed; the user's own files in the
+                // directory they picked are never touched.
+                StorageManager.CleanupResult result = storageManager.clearAllCache();
 
 //                // clear cached data from database
 //                DatabaseHelper dbHelper = DatabaseHelper.getDatabaseHelper();
@@ -30,7 +32,8 @@ public class ClearCacheViewModel extends BaseViewModel {
                 //clear Glide cache
                 GlideApp.get(SeadroidApplication.getAppContext()).clearDiskCache();
 
-                emitter.onSuccess(true);
+                emitter.onSuccess(result == StorageManager.CleanupResult.CLEANED
+                        || result == StorageManager.CleanupResult.NOT_PRESENT);
             }
         });
         addSingleDisposable(s, new Consumer<Boolean>() {

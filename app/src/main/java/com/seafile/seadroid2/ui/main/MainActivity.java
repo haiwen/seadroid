@@ -57,7 +57,6 @@ import com.seafile.seadroid2.ui.settings.TabSettings2Fragment;
 import com.seafile.seadroid2.ui.star.StarredQuickFragment;
 import com.seafile.seadroid2.ui.wiki.WikiFragment;
 
-import java.io.File;
 import java.util.List;
 import java.util.Optional;
 
@@ -756,6 +755,9 @@ public class MainActivity extends BaseActivity {
             if (Intent.ACTION_MEDIA_MOUNTED.equals(action)) {
                 SLogs.d("Storage", "mounted: " + path);//mounted: /storage/67DA-5855
                 notifyMountChanged(action, path);
+                // Re-check on mount as well: the volume may be the one we lost earlier, in which
+                // case the "unavailable" prompt has to disappear again.
+                checkOfflineRootAvailable();
             } else if (Intent.ACTION_MEDIA_UNMOUNTED.equals(action)) {
                 SLogs.d("Storage", "unmounted: " + path);//unmounted: /storage/67DA-5855
                 notifyMountChanged(action, path);
@@ -785,24 +787,17 @@ public class MainActivity extends BaseActivity {
         showOfflineRootUnavailableDialog();
     }
 
+    /**
+     * The availability of the offline root is decided in one place, so the prompt and the actual
+     * storage code can never disagree.
+     */
     private boolean isOfflineRootAvailable() {
         String customDir = AppDataManager.getCustomStorageDir();
-        if (!TextUtils.isEmpty(customDir)) {
-            if (!PermissionUtil.hasStoragePermission(this)) {
-                return false;
-            }
-            File file = new File(customDir);
-            return file.exists() && file.isDirectory() && file.canWrite();
+        if (!TextUtils.isEmpty(customDir) && !PermissionUtil.hasStoragePermission(this)) {
+            return false;
         }
 
-        // The default root lives under the selected storage volume.
-        StorageManager.Location location = StorageManager.getInstance().lookupStorageLocation(AppDataManager.readStorageDirId());
-        if (location == null || location.mediaPath == null) {
-            return true;
-        }
-
-        File parent = location.mediaPath.getParentFile();
-        return parent != null && parent.exists() && parent.canWrite();
+        return StorageManager.getInstance().isConfiguredMediaRootAvailable();
     }
 
     private void showOfflineRootUnavailableDialog() {

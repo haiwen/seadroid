@@ -54,6 +54,7 @@ import com.seafile.seadroid2.ui.folder_backup.RepoConfig;
 import com.seafile.seadroid2.ui.repo.RepoService;
 import com.seafile.seadroid2.ui.selector.folder_selector.StringTools;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -681,8 +682,14 @@ public class DataMigrationActivity extends BaseActivity {
                 transferEntity.file_name = FileUtils.getFileName(transferEntity.full_path);
 
                 if (TransferDataSource.DOWNLOAD == transferEntity.data_source) {
-                    String mediaPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-                    String absPath = Utils.pathJoin(mediaPath, transferEntity.related_account, transferEntity.repo_name, path);
+                    // Build the path from the single source of truth instead of re-assembling it:
+                    // the cache root is <base>/Seafile and the repo folder is "<repo_name>_<id[0..4]>".
+                    // Use the non-creating accessor so a migration does not touch the file system.
+                    File cacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
+                    String accountDir = Utils.pathJoin(cacheRoot.getAbsolutePath(), transferEntity.related_account);
+                    String repoDirName = String.format("%s_%s", transferEntity.repo_name,
+                            transferEntity.repo_id.substring(0, 4));
+                    String absPath = Utils.pathJoin(accountDir, repoDirName, path);
                     transferEntity.file_size = FileUtils.getFileLength(absPath);
                     transferEntity.file_md5 = FileUtils.getFileMD5ToString(absPath).toLowerCase();
                     transferEntity.target_path = absPath;

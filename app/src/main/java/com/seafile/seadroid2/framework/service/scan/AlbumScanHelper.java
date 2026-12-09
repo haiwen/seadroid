@@ -280,7 +280,7 @@ public class AlbumScanHelper {
      */
     private static void iterateCursor(Cursor cursor, Account account, RepoConfig repoConfig) {
 
-        String localCacheAbsPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File localCacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
 
         // load them one by one
         while (cursor.moveToNext()) {
@@ -309,7 +309,9 @@ public class AlbumScanHelper {
             }
 
             // Ignore all media by Seafile. We don't want to upload our own cached files.
-            if (file.getAbsolutePath().startsWith(localCacheAbsPath)) {
+            // Compare whole path segments: with a user picked cache location the root is an
+            // arbitrary directory, where a string prefix also matches sibling directories.
+            if (StorageManager.isPathInside(file.getAbsolutePath(), localCacheRoot)) {
                 SafeLogs.d(TAG, "iterateCursor()", "skip file -> [cache file] " + localPath + ", because it's part of the Seadroid cache");
                 continue;
             }
@@ -341,7 +343,7 @@ public class AlbumScanHelper {
 
     private static boolean iterateCursorResult(Cursor cursor, Account account, RepoConfig repoConfig) {
         SafeLogs.d(TAG, "iterateCursorResult()", "start iterate");
-        String localCacheAbsPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File localCacheRoot = StorageManager.getInstance().getConfiguredMediaRoot();
 
         // load them one by one
         while (cursor.moveToNext()) {
@@ -379,7 +381,7 @@ public class AlbumScanHelper {
             }
 
             // Ignore all media by Seafile. We don't want to upload our own cached files.
-            if (file.getAbsolutePath().startsWith(localCacheAbsPath)) {
+            if (StorageManager.isPathInside(file.getAbsolutePath(), localCacheRoot)) {
                 SafeLogs.d(TAG, "iterateCursor()", "skip file -> [cache file] " + localPath + ", because it's part of the Seadroid cache");
                 continue;
             }

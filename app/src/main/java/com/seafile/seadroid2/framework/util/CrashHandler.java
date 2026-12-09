@@ -8,7 +8,7 @@ import android.os.Build;
 import android.util.Log;
 
 import com.seafile.seadroid2.R;
-import com.seafile.seadroid2.SeadroidApplication;
+import com.seafile.seadroid2.framework.datastore.StorageManager;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -121,13 +121,15 @@ public class CrashHandler implements UncaughtExceptionHandler {
             String time = formatter.format(new Date());
             String fileName = Utils.EXCEPTION_TYPE_CRASH + time + "-" + timestamp + ".log";
 
-            File[] externalMediaDirs = SeadroidApplication.getAppContext().getExternalMediaDirs();
-            String rootPath = externalMediaDirs[0].getAbsolutePath();
-            File dirsFile = new File(rootPath + "/Seafile/");
-            if (!dirsFile.exists()) {
-                dirsFile.mkdirs();
+            // Keep crash logs inside the app-owned cache root so they follow the location the
+            // user picked, instead of always landing under getExternalMediaDirs()[0].
+            File cacheRoot = StorageManager.getInstance().getMediaDir();
+            if (!cacheRoot.exists()) {
+                cacheRoot.mkdirs();
             }
-            FileOutputStream fos = new FileOutputStream(rootPath + "/Seafile/" + fileName);
+
+            File crashFile = new File(cacheRoot, fileName);
+            FileOutputStream fos = new FileOutputStream(crashFile);
             fos.write(sb.toString().getBytes());
             fos.close();
             return fileName;

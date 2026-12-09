@@ -53,7 +53,6 @@ public interface RepoService {
     @GET("api/v2.1/repos/{repo_id}/custom-share-permissions/")
     Single<PermissionListWrapperModel> getCustomSharePermissions(@Path("repo_id") String repoId);
 
-    //    https://dev.seafile.com/seahub/api2/beshared-repos/c897035a-a521-4b4e-be89-c9437a7ac968/?share_type=personal&from=ed812a0629bf40bc80526a4ef3216dae%40auth.local
     @DELETE("api2/beshared-repos/{repo_id}/")
     Single<ResultModel> deleteRepoShare(@Path("repo_id") String repoId, @Query("from") String from,@Query("share_type") String shareType);
 }
