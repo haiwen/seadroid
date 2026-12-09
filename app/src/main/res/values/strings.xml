@@ -700,6 +700,7 @@
     <string name="offline_root_dir_inside_current">The selected directory is inside the current cache directory</string>
     <string name="offline_root_seafile_dir_exists">The selected directory already contains a non-empty \"Seafile\" folder</string>
     <string name="offline_root_switch_success">Cache directory changed</string>
+    <string name="offline_root_switch_success_old_cleanup_failed">Cache directory changed, but some files in the old directory could not be deleted</string>
     <string name="offline_root_switch_failed">Failed to change the cache directory</string>
     <string name="offline_root_switch_confirm_title">Change cache directory</string>
     <string name="offline_root_switch_confirm_message">All offline files and cache records on this device will be deleted. You need to download them again. Change anyway?</string>

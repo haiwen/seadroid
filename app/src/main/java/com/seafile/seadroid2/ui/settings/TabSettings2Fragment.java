@@ -1458,6 +1458,8 @@ public class TabSettings2Fragment extends RenameSharePreferenceFragmentCompat {
 
                 } else if (whoIsRequestingPermission == 2) {
                     //on livedata change
+                } else if (whoIsRequestingPermission == 3) {
+                    requestModifyStoragePermission();
                 } else if (whoIsRequestingPermission == 4) {
                     selectAlbumBuckets();
                 }

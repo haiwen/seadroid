@@ -261,6 +261,14 @@ public class MainActivity extends BaseActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (currentTabId != R.id.tabs_settings) {
+            checkOfflineRootAvailable();
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         SLogs.e(TAG, "onStop");
@@ -770,6 +778,9 @@ public class MainActivity extends BaseActivity {
      */
     private void checkOfflineRootAvailable() {
         if (isOfflineRootAvailable()) {
+            if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
+                offlineRootUnavailableDialog.dismiss();
+            }
             return;
         }
 
@@ -779,7 +790,12 @@ public class MainActivity extends BaseActivity {
     private boolean isOfflineRootAvailable() {
         String customDir = AppDataManager.getCustomStorageDir();
         if (!TextUtils.isEmpty(customDir)) {
-            return new File(customDir).exists();
+            File baseDir = new File(customDir);
+            if (!baseDir.isDirectory() || !baseDir.canWrite()) {
+                return false;
+            }
+            File mediaDir = StorageManager.getCustomMediaRoot(customDir);
+            return !mediaDir.exists() || (mediaDir.isDirectory() && mediaDir.canWrite());
         }
 
         // The default root lives under the selected storage volume.
@@ -789,7 +805,10 @@ public class MainActivity extends BaseActivity {
         }
 
         File parent = location.mediaPath.getParentFile();
-        return parent != null && parent.exists();
+        if (parent == null || !parent.isDirectory() || !parent.canWrite()) {
+            return false;
+        }
+        return !location.mediaPath.exists() || (location.mediaPath.isDirectory() && location.mediaPath.canWrite());
     }
 
     private void showOfflineRootUnavailableDialog() {

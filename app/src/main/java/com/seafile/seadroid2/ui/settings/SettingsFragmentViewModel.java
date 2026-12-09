@@ -171,11 +171,11 @@ public class SettingsFragmentViewModel extends BaseViewModel {
                     // Delete all offline cache records
                     AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
                     // Delete all files in the old cache directory
-                    StorageManager.getInstance().clearMedia();
+                    boolean oldCleaned = StorageManager.getInstance().clearMedia();
 
                     AppDataManager.writeCustomStorageDir(newStoragePath);
                     StorageManager.resetInstance();
-                    emitter.onSuccess(true);
+                    emitter.onSuccess(oldCleaned);
                 } catch (Exception e) {
                     SafeLogs.e("modify storage location failed: " + e.getMessage());
                     emitter.onError(e);
@@ -185,10 +185,12 @@ public class SettingsFragmentViewModel extends BaseViewModel {
 
         addSingleDisposable(single, new Consumer<Boolean>() {
             @Override
-            public void accept(Boolean aBoolean) {
+            public void accept(Boolean oldCleaned) {
                 getSecondRefreshLiveData().setValue(false);
                 BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
-                Toasts.show(R.string.offline_root_switch_success);
+                Toasts.show(Boolean.TRUE.equals(oldCleaned)
+                        ? R.string.offline_root_switch_success
+                        : R.string.offline_root_switch_success_old_cleanup_failed);
                 getModifyStorageLocationLiveData().setValue(true);
             }
         }, new Consumer<Throwable>() {

@@ -72,6 +72,8 @@ public class FileSyncService extends Service {
 
     private final Handler mainThreadHandler = new Handler(Looper.getMainLooper());
 
+    private volatile boolean isSwitchingOfflineRoot = false;
+
     /**
      * Stops file monitoring before the cache path is switched, and re-initializes
      * monitoring for the new path after the switch completes.
@@ -80,8 +82,10 @@ public class FileSyncService extends Service {
         @Override
         public void onChanged(String action) {
             if (BusHelper.ACTION_OFFLINE_ROOT_SWITCH_START.equals(action)) {
+                isSwitchingOfflineRoot = true;
                 stopFolderMonitor();
             } else if (BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE.equals(action)) {
+                isSwitchingOfflineRoot = false;
                 IGNORE_PATHS.clear();
                 initIgnorePath();
                 TEMP_FILE_DIR = StorageManager.getInstance().getTempDir().getAbsolutePath();
@@ -187,6 +191,9 @@ public class FileSyncService extends Service {
             SLogs.d(TAG, "scanLocalCacheFile: cacheList size is " + cacheList.size());
 
             for (FileCacheStatusEntity entity : cacheList) {
+                if (isSwitchingOfflineRoot) {
+                    return;
+                }
                 File file = new File(entity.target_path);
                 if (!file.exists()) {
                     SLogs.d(TAG, "scanLocalCacheFile", "local file not exists, path: " + entity.target_path);
@@ -209,11 +216,17 @@ public class FileSyncService extends Service {
                 onAppCacheFileChanged(file);
             }
 
+            if (isSwitchingOfflineRoot) {
+                return;
+            }
             //When the Sync service is first launched, we can start another foreground service directly because the app is being visible to the user
             BackupThreadExecutor.getInstance().runLocalFileUpdateTask();
         }).thenRunAsync(new Runnable() {
             @Override
             public void run() {
+                if (isSwitchingOfflineRoot) {
+                    return;
+                }
                 //start local path and app cache path listener
                 restartFolderMonitor();
             }

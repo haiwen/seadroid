@@ -599,17 +599,20 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * Deletes full cache
      * remember to clear cache from database after called this method
      */
-    public final void clearMedia() {
+    public final boolean clearMedia() {
         File mediaDir = getMediaDir();
-        if (!mediaDir.isDirectory()) {
-            return;
+        if (!mediaDir.exists()) {
+            return true;
         }
 
-        Collection<File> fileList = FileUtils.listFiles(mediaDir, null, true);
+        Collection<File> fileList = mediaDir.isDirectory()
+                ? FileUtils.listFiles(mediaDir, null, true)
+                : new ArrayList<>();
 
-        FileUtils.deleteQuietly(mediaDir);
+        boolean deleted = FileUtils.deleteQuietly(mediaDir);
 
         notifyAndroidGalleryDirectoryChange(fileList);
+        return deleted;
     }
 
     /**
