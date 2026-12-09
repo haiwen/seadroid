@@ -309,7 +309,7 @@ public class AlbumScanHelper {
             }
 
             // Ignore all media by Seafile. We don't want to upload our own cached files.
-            if (file.getAbsolutePath().startsWith(localCacheAbsPath)) {
+            if (StorageManager.isPathInside(file.getAbsolutePath(), localCacheAbsPath)) {
                 SafeLogs.d(TAG, "iterateCursor()", "skip file -> [cache file] " + localPath + ", because it's part of the Seadroid cache");
                 continue;
             }
@@ -379,7 +379,7 @@ public class AlbumScanHelper {
             }
 
             // Ignore all media by Seafile. We don't want to upload our own cached files.
-            if (file.getAbsolutePath().startsWith(localCacheAbsPath)) {
+            if (StorageManager.isPathInside(file.getAbsolutePath(), localCacheAbsPath)) {
                 SafeLogs.d(TAG, "iterateCursor()", "skip file -> [cache file] " + localPath + ", because it's part of the Seadroid cache");
                 continue;
             }

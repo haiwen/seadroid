@@ -249,7 +249,7 @@ public class FileSyncService extends Service {
     }
 
     private final FileFilter FILE_FILTER = file -> {
-        if (file.getAbsolutePath().startsWith(TEMP_FILE_DIR)) {
+        if (StorageManager.isPathInside(file.getAbsolutePath(), TEMP_FILE_DIR)) {
             return false;
         }
 
@@ -343,7 +343,7 @@ public class FileSyncService extends Service {
      */
     private void doBackup(String action, File file) {
         // The file has changed: /storage/emulated/0/Android/media/com.seafile.seadroid2/Seafile
-        if (file.getAbsolutePath().startsWith(IGNORE_PATHS.get(0))) {
+        if (StorageManager.isPathInside(file.getAbsolutePath(), IGNORE_PATHS.get(0))) {
             if ("change".equals(action)) {
                 onAppCacheFileChanged(file);
 

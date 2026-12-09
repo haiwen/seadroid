@@ -128,8 +128,22 @@ public class SettingsFragmentViewModel extends BaseViewModel {
         }
 
         String currentPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        if (TextUtils.equals(newStoragePath, currentPath)) {
+        File newMediaDir = StorageManager.getCustomMediaRoot(newStoragePath);
+        if (TextUtils.equals(newMediaDir.getAbsolutePath(), currentPath)) {
             Toasts.show(R.string.offline_root_same_dir);
+            return;
+        }
+
+        // The old cache directory is deleted during the switch, so the new one must not be inside it.
+        if (StorageManager.isPathInside(newStorageFolder.getAbsolutePath(), currentPath)) {
+            Toasts.show(R.string.offline_root_dir_inside_current);
+            return;
+        }
+
+        // "<dir>/Seafile" is deleted when the cache is cleared, so never take over an existing one.
+        String[] existing = newMediaDir.list();
+        if (newMediaDir.exists() && (!newMediaDir.isDirectory() || (existing != null && existing.length > 0))) {
+            Toasts.show(R.string.offline_root_seafile_dir_exists);
             return;
         }
 
@@ -148,6 +162,12 @@ public class SettingsFragmentViewModel extends BaseViewModel {
                 }
 
                 try {
+                    // Make sure the new directory is usable before anything is deleted.
+                    if (!newMediaDir.isDirectory() && !newMediaDir.mkdirs()) {
+                        emitter.onError(new IllegalStateException("cannot create " + newMediaDir));
+                        return;
+                    }
+
                     // Delete all offline cache records
                     AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
                     // Delete all files in the old cache directory
@@ -155,7 +175,6 @@ public class SettingsFragmentViewModel extends BaseViewModel {
 
                     AppDataManager.writeCustomStorageDir(newStoragePath);
                     StorageManager.resetInstance();
-                    StorageManager.getInstance().getMediaDir().mkdirs();
                     emitter.onSuccess(true);
                 } catch (Exception e) {
                     SafeLogs.e("modify storage location failed: " + e.getMessage());

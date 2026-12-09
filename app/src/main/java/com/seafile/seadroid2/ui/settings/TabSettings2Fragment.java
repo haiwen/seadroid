@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -52,9 +53,11 @@ import com.seafile.seadroid2.enums.FeatureDataSource;
 import com.seafile.seadroid2.enums.NetworkMode;
 import com.seafile.seadroid2.enums.ObjSelectType;
 import com.seafile.seadroid2.framework.datastore.StorageManager;
+import com.seafile.seadroid2.framework.datastore.sp.AppDataManager;
 import com.seafile.seadroid2.framework.datastore.sp_livedata.AlbumBackupSharePreferenceHelper;
 import com.seafile.seadroid2.framework.datastore.sp_livedata.FolderBackupSharePreferenceHelper;
 import com.seafile.seadroid2.framework.file_monitor.FileDaemonServiceManager;
+import com.seafile.seadroid2.framework.model.StorageInfo;
 import com.seafile.seadroid2.framework.service.BackupThreadExecutor;
 import com.seafile.seadroid2.framework.util.PermissionUtil;
 import com.seafile.seadroid2.framework.util.AppLockManager;
@@ -1491,9 +1494,52 @@ public class TabSettings2Fragment extends RenameSharePreferenceFragmentCompat {
     }
 
     private void loadCacheLocationPrefInfo() {
-        if (cacheLocationPref != null) {
-            cacheLocationPref.setSummary(StorageManager.getInstance().getMediaDir().getAbsolutePath());
+        if (cacheLocationPref == null) {
+            return;
         }
+        cacheLocationPref.setSummary(getCacheLocationSummary());
+    }
+
+    private String getCacheLocationSummary() {
+        String customDir = AppDataManager.getCustomStorageDir();
+        if (TextUtils.isEmpty(customDir)) {
+            return getString(R.string.internal_storage);
+        }
+
+        File mediaDir = StorageManager.getCustomMediaRoot(customDir);
+        String mediaDirName = mediaDir.getName();
+        File parentDir = mediaDir.getParentFile();
+        if (parentDir == null || isStorageRootDir(parentDir)) {
+            return mediaDirName;
+        }
+
+        String parentName = parentDir.getName();
+        if (TextUtils.isEmpty(parentName)) {
+            return mediaDirName;
+        }
+        return parentName + File.separator + mediaDirName;
+    }
+
+    private boolean isStorageRootDir(File dir) {
+        String dirPath = dir.getAbsolutePath();
+        if (File.separator.equals(dirPath)) {
+            return true;
+        }
+
+        File externalRoot = Environment.getExternalStorageDirectory();
+        if (externalRoot != null && TextUtils.equals(dirPath, externalRoot.getAbsolutePath())) {
+            return true;
+        }
+
+        List<StorageInfo> volumes = com.seafile.seadroid2.framework.util.FileUtils
+                .getAllStorageInfos(SeadroidApplication.getAppContext());
+        for (StorageInfo info : volumes) {
+            if (info != null && !TextUtils.isEmpty(info.getPath())
+                    && TextUtils.equals(dirPath, new File(info.getPath()).getAbsolutePath())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void changeStorageLocation(List<String> paths) {

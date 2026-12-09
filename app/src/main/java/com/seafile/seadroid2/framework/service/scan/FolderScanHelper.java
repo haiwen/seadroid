@@ -97,7 +97,7 @@ public class FolderScanHelper {
 
         //skip folder: /storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)/
         String ignorePath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        ignorePath = Utils.getParentPath(ignorePath);
+        // Ignore the cache root itself: with a user selected directory, its parent holds user files.
 
         RepoModel repoModel = repoModels.get(0);
         Stopwatch stopwatch = null;
@@ -141,7 +141,7 @@ public class FolderScanHelper {
 
         //skip folder: /storage/emulated/0/Android/media/com.seafile.seadroid2(.debug)/
         String ignorePath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
-        ignorePath = Utils.getParentPath(ignorePath);
+        // Ignore the cache root itself: with a user selected directory, its parent holds user files.
 
         RepoModel repoModel = repoModels.get(0);
 
@@ -434,7 +434,7 @@ public class FolderScanHelper {
     private static void processFile(File file, List<File> filePathList, String ignorePath, long lastScanTime) {
         String fPath = file.getAbsolutePath();
 
-        if (fPath.startsWith(ignorePath)) {
+        if (StorageManager.isPathInside(fPath, ignorePath)) {
             return;
         }
 

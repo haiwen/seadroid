@@ -697,6 +697,8 @@
     <string name="offline_root_same_dir">This is already the current cache directory</string>
     <string name="offline_root_dir_unavailable">The selected directory is not available</string>
     <string name="offline_root_not_writable">The selected directory is not writable</string>
+    <string name="offline_root_dir_inside_current">The selected directory is inside the current cache directory</string>
+    <string name="offline_root_seafile_dir_exists">The selected directory already contains a non-empty \"Seafile\" folder</string>
     <string name="offline_root_switch_success">Cache directory changed</string>
     <string name="offline_root_switch_failed">Failed to change the cache directory</string>
     <string name="offline_root_switch_confirm_title">Change cache directory</string>
