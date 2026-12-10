@@ -287,7 +287,7 @@ public class DownloadWorker extends BaseDownloadWorker {
             return null;
         }
 
-        dlink = dlink.substring(0, i) + "/" + Uri.encode(dlink.substring(i + 1), "UTF-8");
+        dlink = dlink.substring(0, i) + "/" + Uri.encode(dlink.substring(i + 1));
 
         // should return "\"http://gonggeng.org:8082/...\"" or "\"https://gonggeng.org:8082/...\"
         if (dlink.startsWith("http") && fileId != null) {

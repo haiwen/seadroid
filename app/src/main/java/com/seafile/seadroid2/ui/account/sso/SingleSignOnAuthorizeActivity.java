@@ -146,8 +146,8 @@ public class SingleSignOnAuthorizeActivity extends BaseActivityWithVM<AccountVie
         String deviceId = DeviceIdManager.getInstance().getOrSet();
 
         url += String.format("?shib_platform_version=%s&shib_device_name=%s&shib_platform=%s&shib_device_id=%s&shib_client_version=%s",
-                Uri.encode(Build.VERSION.RELEASE, "UTF-8"),
-                Uri.encode(Build.MODEL, "UTF-8"),
+                Uri.encode(Build.VERSION.RELEASE),
+                Uri.encode(Build.MODEL),
                 "android",
                 deviceId,
                 appVersion);
