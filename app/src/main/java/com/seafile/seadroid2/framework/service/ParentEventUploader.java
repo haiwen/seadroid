@@ -51,9 +51,6 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
@@ -613,15 +610,7 @@ public abstract class ParentEventUploader extends ParentEventTransfer {
             throw SeafException.NO_FILENAME_EXCEPTION;
         }
 
-        String encoded;
-        try {
-            encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8.name())
-                    .replace("+", "%20");
-
-        } catch (UnsupportedEncodingException unsupportedEncodingException) {
-            SafeLogs.d(TAG, "buildSafeFilename()", "unsupported encoding exception");
-            throw SeafException.NO_FILENAME_EXCEPTION;
-        }
+        String encoded = Uri.encode(fileName);
 
         if (TextUtils.isEmpty(encoded)) {
             SafeLogs.e(TAG, "buildSafeFilename()", "encoded file name is empty");

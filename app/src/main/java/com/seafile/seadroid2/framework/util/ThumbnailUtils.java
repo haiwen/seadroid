@@ -1,8 +1,8 @@
 package com.seafile.seadroid2.framework.util;
 
+import android.net.Uri;
 import android.text.TextUtils;
 
-import com.blankj.utilcode.util.EncodeUtils;
 import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.model.ServerInfo;
@@ -31,7 +31,7 @@ public class ThumbnailUtils {
             serverUrl = serverUrl + "/";
         }
 
-        String encodedPath = EncodeUtils.urlEncode(fullPathName);
+        String encodedPath = Uri.encode(fullPathName);
         return supportsNewThumbnailApi()
                 ? getNewThumbnailUrl(serverUrl, repoId, encodedPath)
                 : getOldThumbnailUrl(serverUrl, repoId, encodedPath);
