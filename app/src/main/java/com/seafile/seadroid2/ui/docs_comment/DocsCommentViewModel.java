@@ -13,7 +13,6 @@ import com.seafile.seadroid2.SeafException;
 import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
-import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.ResultModel;
 import com.seafile.seadroid2.framework.model.docs_comment.DocsCommentModel;
@@ -229,7 +228,7 @@ public class DocsCommentViewModel extends BaseViewModel {
 
         String sss = org.apache.commons.lang3.StringUtils.substring(s, start, end + 1);
         String a = sss.replaceAll("<img src=\"", " ").replace("\" height=\"60\">", " ");
-        String content = a.trim();// URLEncoder.encode(,"utf-8");
+        String content = a.trim();
         if (!TextUtils.isEmpty(content) && !TextUtils.equals("null", content.toLowerCase(Locale.getDefault()))) {
             RichEditText.RichContentModel m = new RichEditText.RichContentModel();
             m.type = 1;
@@ -263,7 +262,7 @@ public class DocsCommentViewModel extends BaseViewModel {
         }
 
         String sss = org.apache.commons.lang3.StringUtils.substring(s, start + 4, end);
-        String content = sss.trim();// URLEncoder.encode(,"utf-8");
+        String content = sss.trim();
         if (!TextUtils.isEmpty(content) && !TextUtils.equals("null", content.toLowerCase(Locale.getDefault()))) {
             RichEditText.RichContentModel m = new RichEditText.RichContentModel();
             m.type = 1;

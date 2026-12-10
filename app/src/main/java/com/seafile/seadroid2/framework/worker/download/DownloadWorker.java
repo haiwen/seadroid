@@ -1,6 +1,7 @@
 package com.seafile.seadroid2.framework.worker.download;
 
 import android.content.Context;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Pair;
@@ -47,7 +48,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URLEncoder;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -287,7 +287,7 @@ public class DownloadWorker extends BaseDownloadWorker {
             return null;
         }
 
-        dlink = dlink.substring(0, i) + "/" + URLEncoder.encode(dlink.substring(i + 1), "UTF-8");
+        dlink = dlink.substring(0, i) + "/" + Uri.encode(dlink.substring(i + 1), "UTF-8");
 
         // should return "\"http://gonggeng.org:8082/...\"" or "\"https://gonggeng.org:8082/...\"
         if (dlink.startsWith("http") && fileId != null) {

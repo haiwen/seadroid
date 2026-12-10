@@ -5,26 +5,22 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Message;
 import android.text.TextUtils;
 import android.util.Pair;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.animation.AnimationUtils;
 import android.webkit.CookieManager;
-import android.webkit.JsResult;
 import android.webkit.SslErrorHandler;
-import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.LinearLayout;
 
 import androidx.appcompat.widget.Toolbar;
 import androidx.lifecycle.Observer;
@@ -46,9 +42,7 @@ import com.seafile.seadroid2.ui.account.SeafileAuthenticatorActivity;
 import com.seafile.seadroid2.ui.base.BaseActivityWithVM;
 import com.seafile.seadroid2.ui.dialog.SslConfirmDialog;
 
-import java.io.UnsupportedEncodingException;
 import java.net.MalformedURLException;
-import java.net.URLEncoder;
 import java.security.cert.X509Certificate;
 
 /**
@@ -151,16 +145,12 @@ public class SingleSignOnAuthorizeActivity extends BaseActivityWithVM<AccountVie
         //local device id
         String deviceId = DeviceIdManager.getInstance().getOrSet();
 
-        try {
-            url += String.format("?shib_platform_version=%s&shib_device_name=%s&shib_platform=%s&shib_device_id=%s&shib_client_version=%s",
-                    URLEncoder.encode(Build.VERSION.RELEASE, "UTF-8"),
-                    URLEncoder.encode(Build.MODEL, "UTF-8"),
-                    "android",
-                    deviceId,
-                    appVersion);
-        } catch (UnsupportedEncodingException e) {
-            e.printStackTrace();
-        }
+        url += String.format("?shib_platform_version=%s&shib_device_name=%s&shib_platform=%s&shib_device_id=%s&shib_client_version=%s",
+                Uri.encode(Build.VERSION.RELEASE, "UTF-8"),
+                Uri.encode(Build.MODEL, "UTF-8"),
+                "android",
+                deviceId,
+                appVersion);
 
         SLogs.d(TAG, "url " + url);
 
