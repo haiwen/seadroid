@@ -256,6 +256,10 @@ public class MainActivity extends BaseActivity {
         BusHelper.getNavContextObserver().removeObserver(navContextObserver);
 
         unbindService();
+        if (offlineRootUnavailableDialog != null && offlineRootUnavailableDialog.isShowing()) {
+            offlineRootUnavailableDialog.dismiss();
+        }
+        offlineRootUnavailableDialog = null;
         //
         super.onDestroy();
     }
