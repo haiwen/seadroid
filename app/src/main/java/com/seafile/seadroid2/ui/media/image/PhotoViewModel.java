@@ -330,7 +330,7 @@ public class PhotoViewModel extends BaseViewModel {
                     return null;
                 }
 
-                dlink = dlink.substring(0, i) + "/" + Uri.encode(dlink.substring(i + 1));
+                dlink = dlink.substring(0, i) + "/" + dlink.substring(i + 1);
                 return Single.just(dlink);
             }
         }).flatMap(new Function<String, SingleSource<File>>() {
