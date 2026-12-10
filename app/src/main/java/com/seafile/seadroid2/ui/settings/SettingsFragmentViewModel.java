@@ -216,35 +216,4 @@ public class SettingsFragmentViewModel extends BaseViewModel {
         });
     }
 
-    public Single<Boolean> migrateCachePathInPages(String oldPrefix, String newPrefix) {
-        return Single.create(new SingleOnSubscribe<Boolean>() {
-            @Override
-            public void subscribe(SingleEmitter<Boolean> emitter) throws Exception {
-                int pageSize = 500;
-                int offset = 0;
-                List<FileCacheStatusEntity> page;
-
-                do {
-                    page = AppDatabase.getInstance().fileCacheStatusDAO().getPaged(pageSize, offset);
-                    List<FileCacheStatusEntity> toUpdate = new ArrayList<>();
-
-                    for (FileCacheStatusEntity entity : page) {
-                        if (entity.target_path.startsWith(oldPrefix)) {
-                            String tmp = entity.target_path.substring(oldPrefix.length());
-                            entity.target_path = Utils.pathJoin(newPrefix, tmp);
-                            toUpdate.add(entity);
-                        }
-                    }
-
-                    if (!toUpdate.isEmpty()) {
-                        AppDatabase.getInstance().fileCacheStatusDAO().updateAll(toUpdate); // batch update
-                    }
-
-                    offset += pageSize;
-                } while (page.size() == pageSize); // the last page will < pageSize
-
-                emitter.onSuccess(true);
-            }
-        });
-    }
 }
