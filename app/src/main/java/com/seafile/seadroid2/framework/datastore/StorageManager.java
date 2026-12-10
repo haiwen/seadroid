@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.storage.StorageVolume;
+import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.util.Log;
 import android.util.Pair;
@@ -72,6 +73,8 @@ import java.util.List;
 public abstract class StorageManager implements MediaScannerConnection.OnScanCompletedListener {
 
     protected static final String DEBUG_TAG = "StorageManager";
+
+    private static final String CUSTOM_MEDIA_DIR_NAME = "Seafile";
 
     private static StorageManager instance = null;
 
@@ -427,7 +430,32 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * @return the base directory for media storage to be used in Seadroid.
      */
     public final File getMediaDir() {
+        String customDir = AppDataManager.getCustomStorageDir();
+        if (!TextUtils.isEmpty(customDir)) {
+            return getDirectoryCreateIfNeeded(getCustomMediaRoot(customDir));
+        }
         return getDirectoryCreateIfNeeded(getSelectedStorageLocation().mediaPath);
+    }
+
+    /**
+     * Offline files are kept in an app-owned sub directory of the user selected directory,
+     * so clearing the cache never deletes the user's own files.
+     */
+    public static File getCustomMediaRoot(String userSelectedDir) {
+        return new File(userSelectedDir, CUSTOM_MEDIA_DIR_NAME);
+    }
+
+    /**
+     * Whether {@code path} is {@code root} itself or inside it, comparing whole path segments
+     * ("/a/Seafile" does not contain "/a/Seafile2").
+     */
+    public static boolean isPathInside(String path, String root) {
+        if (TextUtils.isEmpty(path) || TextUtils.isEmpty(root)) {
+            return false;
+        }
+
+        String r = root.endsWith(File.separator) ? root.substring(0, root.length() - 1) : root;
+        return path.equals(r) || path.startsWith(r + File.separator);
     }
 
     public Location lookupStorageLocation(int id) {
@@ -571,12 +599,20 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * Deletes full cache
      * remember to clear cache from database after called this method
      */
-    public final void clearMedia() {
-        Collection<File> fileList = FileUtils.listFiles(getMediaDir(), null, true);
+    public final boolean clearMedia() {
+        File mediaDir = getMediaDir();
+        if (!mediaDir.exists()) {
+            return true;
+        }
 
-        FileUtils.deleteQuietly(getMediaDir());
+        Collection<File> fileList = mediaDir.isDirectory()
+                ? FileUtils.listFiles(mediaDir, null, true)
+                : new ArrayList<>();
+
+        boolean deleted = FileUtils.deleteQuietly(mediaDir);
 
         notifyAndroidGalleryDirectoryChange(fileList);
+        return deleted;
     }
 
     /**
@@ -584,9 +620,12 @@ public abstract class StorageManager implements MediaScannerConnection.OnScanCom
      * remember to clear cache from database after called this method
      */
     public final void clearAllCache() {
-        Collection<File> fileList = FileUtils.listFiles(getMediaDir(), null, true);
+        File mediaDir = getMediaDir();
+        Collection<File> fileList = mediaDir.isDirectory()
+                ? FileUtils.listFiles(mediaDir, null, true)
+                : new ArrayList<>();
 
-        FileUtils.deleteQuietly(getMediaDir());
+        FileUtils.deleteQuietly(mediaDir);
         FileUtils.deleteQuietly(getTakeCameraDir());
         FileUtils.deleteQuietly(getGlideCacheDir());
         FileUtils.deleteQuietly(getJsonCacheDir());

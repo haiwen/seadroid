@@ -14,6 +14,7 @@ import com.seafile.seadroid2.enums.SaveTo;
 import com.seafile.seadroid2.enums.TransferResult;
 import com.seafile.seadroid2.enums.TransferStatus;
 import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.framework.datastore.StorageManager;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpManager;
@@ -427,8 +428,14 @@ public abstract class ParentEventDownloader extends ParentEventTransfer {
         GlobalTransferCacheList.updateTransferModel(currentTransferModel);
 
         if (currentTransferModel.save_to == SaveTo.DB) {
-            FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
-            AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            String targetPath = currentTransferModel.target_path;
+            String currentMediaDir = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+            if (!TextUtils.isEmpty(targetPath)
+                    && new File(targetPath).exists()
+                    && StorageManager.isPathInside(targetPath, currentMediaDir)) {
+                FileCacheStatusEntity transferEntity = FileCacheStatusEntity.convertFromDownload(currentTransferModel);
+                AppDatabase.getInstance().fileCacheStatusDAO().insert(transferEntity);
+            }
         }
     }
 

@@ -161,7 +161,7 @@ public class GalleryBucketUtils {
 
                 // ignore buckets created by Seadroid
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA));
-                if (localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (localPath != null && StorageManager.isPathInside(localPath, localCacheAbsPath)) {
                     continue;
                 }
 
@@ -224,7 +224,7 @@ public class GalleryBucketUtils {
 
                 // ignore buckets created by Seadroid
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA));
-                if (localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (localPath != null && StorageManager.isPathInside(localPath, localCacheAbsPath)) {
                     continue;
                 }
 
@@ -286,7 +286,7 @@ public class GalleryBucketUtils {
                 b.isCameraBucket = CAMERA_BUCKET_NAMES_LIST.contains(b.bucketName.toUpperCase());
 
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA));
-                if (excludeSeafileCache && localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (excludeSeafileCache && localPath != null && StorageManager.isPathInside(localPath, localCacheAbsPath)) {
                     continue;
                 }
 
@@ -357,7 +357,7 @@ public class GalleryBucketUtils {
                 b.isCameraBucket = CAMERA_BUCKET_NAMES_LIST.contains(b.bucketName.toUpperCase());
 
                 String localPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA));
-                if (excludeSeafileCache && localPath != null && localPath.startsWith(localCacheAbsPath)) {
+                if (excludeSeafileCache && localPath != null && StorageManager.isPathInside(localPath, localCacheAbsPath)) {
                     continue;
                 }
 

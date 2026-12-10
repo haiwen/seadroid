@@ -9,11 +9,9 @@ import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.account.AccountInfo;
 import com.seafile.seadroid2.account.SupportAccountManager;
-import com.seafile.seadroid2.annotation.NotSupport;
-import com.seafile.seadroid2.annotation.Unstable;
+import com.seafile.seadroid2.bus.BusHelper;
 import com.seafile.seadroid2.framework.datastore.sp.AppDataManager;
 import com.seafile.seadroid2.framework.db.AppDatabase;
-import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.ServerInfo;
 import com.seafile.seadroid2.framework.model.server.ServerInfoModel;
@@ -22,7 +20,6 @@ import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.service.BackupThreadExecutor;
 import com.seafile.seadroid2.framework.util.SafeLogs;
 import com.seafile.seadroid2.framework.util.Toasts;
-import com.seafile.seadroid2.framework.util.Utils;
 import com.seafile.seadroid2.preferences.Settings;
 import com.seafile.seadroid2.ui.account.AccountService;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
@@ -31,16 +28,12 @@ import com.seafile.seadroid2.ui.main.MainService;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
 
 import io.reactivex.Single;
 import io.reactivex.SingleEmitter;
 import io.reactivex.SingleOnSubscribe;
-import io.reactivex.SingleSource;
 import io.reactivex.functions.BiFunction;
 import io.reactivex.functions.Consumer;
-import io.reactivex.functions.Function;
 
 public class SettingsFragmentViewModel extends BaseViewModel {
     public void getAccountInfo() {
@@ -112,86 +105,112 @@ public class SettingsFragmentViewModel extends BaseViewModel {
         return modifyStorageLocationLiveData;
     }
 
-    @NotSupport
-    @Unstable
+    /**
+     * Changes the cache directory.
+     * <p>All transfers and file monitoring are stopped first. All offline cache records and
+     * files in the old directory are deleted, then the selected directory becomes the new
+     * media root.
+     */
     public void modifyStorageLocation(Context context, String newStoragePath) {
-
         if (TextUtils.isEmpty(newStoragePath)) {
             return;
         }
 
-        StorageManager.Location location = StorageManager.getInstance().getSelectedStorageLocation();
-        String curPath = location.mediaPath.getAbsolutePath();
-        curPath = Utils.pathJoin(curPath, "/");
-        if (TextUtils.equals(newStoragePath, curPath)) {
-            return;
-        }
-        
-        File oldStorageFolder = new File(curPath);
-        if (!oldStorageFolder.exists()) {
-            Toasts.show(context.getString(R.string.storage_manager_storage_description_not_available, oldStorageFolder.getName()));
-            return;
-        }
-
         File newStorageFolder = new File(newStoragePath);
-        if (!com.seafile.seadroid2.framework.util.FileUtils.isAvailable(newStorageFolder)) {
-            Toasts.show(context.getString(R.string.storage_manager_storage_description_not_available, newStorageFolder.getName()));
+        if (!newStorageFolder.exists() || !newStorageFolder.isDirectory()) {
+            Toasts.show(R.string.offline_root_dir_unavailable);
             return;
         }
 
-        if (!com.blankj.utilcode.util.FileUtils.isDir(newStoragePath)) {
+        if (!newStorageFolder.canWrite()) {
+            Toasts.show(R.string.offline_root_not_writable);
             return;
+        }
+
+        String currentPath = StorageManager.getInstance().getMediaDir().getAbsolutePath();
+        File newMediaDir = StorageManager.getCustomMediaRoot(newStoragePath);
+        if (TextUtils.equals(newMediaDir.getAbsolutePath(), currentPath)) {
+            Toasts.show(R.string.offline_root_same_dir);
+            return;
+        }
+
+        // The old cache directory is deleted during the switch, so the new one must not be inside it.
+        if (StorageManager.isPathInside(newStorageFolder.getAbsolutePath(), currentPath)) {
+            Toasts.show(R.string.offline_root_dir_inside_current);
+            return;
+        }
+
+        // "<dir>/Seafile" is deleted when the cache is cleared, so never take over an existing one.
+        if (newMediaDir.exists()) {
+            String[] existing = newMediaDir.list();
+            if (!newMediaDir.isDirectory() || (existing != null && existing.length > 0)) {
+                Toasts.show(R.string.offline_root_seafile_dir_exists);
+                return;
+            }
+            if (!newMediaDir.canWrite()) {
+                Toasts.show(R.string.offline_root_not_writable);
+                return;
+            }
         }
 
         getSecondRefreshLiveData().setValue(true);
 
-        //stop download
-        BackupThreadExecutor.getInstance().stopDownload();
+        Single<Boolean> single = Single.create(new SingleOnSubscribe<Boolean>() {
+            @Override
+            public void subscribe(SingleEmitter<Boolean> emitter) {
+                boolean switchStarted = false;
+                try {
+                    if (emitter == null || emitter.isDisposed()) {
+                        return;
+                    }
 
-        String finalNewStoragePath = newStoragePath;
-        String finalCurPath = curPath;
-        Single<Boolean> s = Single.create(new SingleOnSubscribe<Boolean>() {
-            @Override
-            public void subscribe(SingleEmitter<Boolean> emitter) throws Exception {
+                    // Stop all transfers
+                    BackupThreadExecutor.getInstance().stopAll();
+                    // Stop file monitoring
+                    BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_START);
+                    switchStarted = true;
 
-                //copy
-                FileUtils.copyDirectoryToDirectory(location.mediaPath, new File(finalNewStoragePath));
-                emitter.onSuccess(true);
-            }
-        }).flatMap(new Function<Boolean, SingleSource<Boolean>>() {
-            @Override
-            public SingleSource<Boolean> apply(Boolean aBoolean) throws Exception {
+                    // Make sure the new directory is writable before anything is deleted.
+                    if ((!newMediaDir.isDirectory() && !newMediaDir.mkdirs()) || !newMediaDir.canWrite()) {
+                        emitter.tryOnError(new IllegalStateException("directory not writable: " + newMediaDir));
+                        return;
+                    }
 
-                //delete old
-                StorageManager.getInstance().clearMedia();
-                return Single.just(true);
-            }
-        }).flatMap(new Function<Boolean, SingleSource<? extends Boolean>>() {
-            @Override
-            public SingleSource<? extends Boolean> apply(Boolean aBoolean) throws Exception {
-                return migrateCachePathInPages(finalCurPath, finalNewStoragePath);
-            }
-        }).flatMap(new Function<Boolean, SingleSource<Boolean>>() {
-            @Override
-            public SingleSource<Boolean> apply(Boolean aBoolean) throws Exception {
-                AppDataManager.writeCustomStorageDir(finalNewStoragePath);
-                StorageManager.resetInstance();
-                return Single.just(true);
+                    // Delete all offline cache records
+                    AppDatabase.getInstance().fileCacheStatusDAO().deleteAll();
+                    // Delete all files in the old cache directory
+                    boolean oldCleaned = StorageManager.getInstance().clearMedia();
+
+                    AppDataManager.writeCustomStorageDir(newStoragePath);
+                    StorageManager.resetInstance();
+                    if (!emitter.isDisposed()) {
+                        emitter.onSuccess(oldCleaned);
+                    }
+                } catch (Exception e) {
+                    SafeLogs.e("modify storage location failed: " + e.getMessage());
+                    emitter.tryOnError(e);
+                } finally {
+                    if (switchStarted) {
+                        BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
+                    }
+                }
             }
         });
 
-        addSingleDisposable(s, new Consumer<Boolean>() {
+        addSingleDisposable(single, new Consumer<Boolean>() {
             @Override
-            public void accept(Boolean aBoolean) {
-                Toasts.show(R.string.success);
-                getModifyStorageLocationLiveData().setValue(true);
+            public void accept(Boolean oldCleaned) {
                 getSecondRefreshLiveData().setValue(false);
+                Toasts.show(Boolean.TRUE.equals(oldCleaned)
+                        ? R.string.offline_root_switch_success
+                        : R.string.offline_root_switch_success_old_cleanup_failed);
+                getModifyStorageLocationLiveData().setValue(true);
             }
         }, new Consumer<Throwable>() {
             @Override
             public void accept(Throwable throwable) {
                 getSecondRefreshLiveData().setValue(false);
-                Toasts.show(R.string.failed);
+                Toasts.show(R.string.offline_root_switch_failed);
                 SafeLogs.e(throwable.getMessage());
             }
         });
