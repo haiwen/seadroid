@@ -155,18 +155,20 @@ public class SettingsFragmentViewModel extends BaseViewModel {
 
         getSecondRefreshLiveData().setValue(true);
 
-        // Stop all transfers
-        BackupThreadExecutor.getInstance().stopAll();
-        // Stop file monitoring
-        BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_START);
-
         Single<Boolean> single = Single.create(new SingleOnSubscribe<Boolean>() {
             @Override
             public void subscribe(SingleEmitter<Boolean> emitter) {
+                boolean switchStarted = false;
                 try {
                     if (emitter == null || emitter.isDisposed()) {
                         return;
                     }
+
+                    // Stop all transfers
+                    BackupThreadExecutor.getInstance().stopAll();
+                    // Stop file monitoring
+                    BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_START);
+                    switchStarted = true;
 
                     // Make sure the new directory is writable before anything is deleted.
                     if ((!newMediaDir.isDirectory() && !newMediaDir.mkdirs()) || !newMediaDir.canWrite()) {
@@ -186,11 +188,11 @@ public class SettingsFragmentViewModel extends BaseViewModel {
                     }
                 } catch (Exception e) {
                     SafeLogs.e("modify storage location failed: " + e.getMessage());
-                    if (emitter != null) {
-                        emitter.tryOnError(e);
-                    }
+                    emitter.tryOnError(e);
                 } finally {
-                    BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
+                    if (switchStarted) {
+                        BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
+                    }
                 }
             }
         });
