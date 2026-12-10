@@ -141,10 +141,16 @@ public class SettingsFragmentViewModel extends BaseViewModel {
         }
 
         // "<dir>/Seafile" is deleted when the cache is cleared, so never take over an existing one.
-        String[] existing = newMediaDir.list();
-        if (newMediaDir.exists() && (!newMediaDir.isDirectory() || (existing != null && existing.length > 0))) {
-            Toasts.show(R.string.offline_root_seafile_dir_exists);
-            return;
+        if (newMediaDir.exists()) {
+            String[] existing = newMediaDir.list();
+            if (!newMediaDir.isDirectory() || (existing != null && existing.length > 0)) {
+                Toasts.show(R.string.offline_root_seafile_dir_exists);
+                return;
+            }
+            if (!newMediaDir.canWrite()) {
+                Toasts.show(R.string.offline_root_not_writable);
+                return;
+            }
         }
 
         getSecondRefreshLiveData().setValue(true);
@@ -157,14 +163,14 @@ public class SettingsFragmentViewModel extends BaseViewModel {
         Single<Boolean> single = Single.create(new SingleOnSubscribe<Boolean>() {
             @Override
             public void subscribe(SingleEmitter<Boolean> emitter) {
-                if (emitter == null || emitter.isDisposed()) {
-                    return;
-                }
-
                 try {
-                    // Make sure the new directory is usable before anything is deleted.
-                    if (!newMediaDir.isDirectory() && !newMediaDir.mkdirs()) {
-                        emitter.onError(new IllegalStateException("cannot create " + newMediaDir));
+                    if (emitter == null || emitter.isDisposed()) {
+                        return;
+                    }
+
+                    // Make sure the new directory is writable before anything is deleted.
+                    if ((!newMediaDir.isDirectory() && !newMediaDir.mkdirs()) || !newMediaDir.canWrite()) {
+                        emitter.tryOnError(new IllegalStateException("directory not writable: " + newMediaDir));
                         return;
                     }
 
@@ -175,10 +181,16 @@ public class SettingsFragmentViewModel extends BaseViewModel {
 
                     AppDataManager.writeCustomStorageDir(newStoragePath);
                     StorageManager.resetInstance();
-                    emitter.onSuccess(oldCleaned);
+                    if (!emitter.isDisposed()) {
+                        emitter.onSuccess(oldCleaned);
+                    }
                 } catch (Exception e) {
                     SafeLogs.e("modify storage location failed: " + e.getMessage());
-                    emitter.onError(e);
+                    if (emitter != null) {
+                        emitter.tryOnError(e);
+                    }
+                } finally {
+                    BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
                 }
             }
         });
@@ -187,7 +199,6 @@ public class SettingsFragmentViewModel extends BaseViewModel {
             @Override
             public void accept(Boolean oldCleaned) {
                 getSecondRefreshLiveData().setValue(false);
-                BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
                 Toasts.show(Boolean.TRUE.equals(oldCleaned)
                         ? R.string.offline_root_switch_success
                         : R.string.offline_root_switch_success_old_cleanup_failed);
@@ -197,7 +208,6 @@ public class SettingsFragmentViewModel extends BaseViewModel {
             @Override
             public void accept(Throwable throwable) {
                 getSecondRefreshLiveData().setValue(false);
-                BusHelper.getCommonObserver().post(BusHelper.ACTION_OFFLINE_ROOT_SWITCH_COMPLETE);
                 Toasts.show(R.string.offline_root_switch_failed);
                 SafeLogs.e(throwable.getMessage());
             }
