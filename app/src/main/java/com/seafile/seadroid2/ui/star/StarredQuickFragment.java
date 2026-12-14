@@ -52,6 +52,7 @@ import com.seafile.seadroid2.ui.file.FileActivity;
 import com.seafile.seadroid2.ui.main.MainActivity;
 import com.seafile.seadroid2.ui.main.MainViewModel;
 import com.seafile.seadroid2.ui.markdown.MarkdownActivity;
+import com.seafile.seadroid2.ui.previewer.pdf.PdfPreviewActivity;
 import com.seafile.seadroid2.ui.media.image.CarouselImagePreviewActivity;
 import com.seafile.seadroid2.ui.media.player.CustomExoVideoPlayerActivity;
 import com.seafile.seadroid2.ui.office_doc.OfficeDocumentWebActivity;
@@ -491,6 +492,8 @@ public class StarredQuickFragment extends BaseFragmentWithVM<StarredViewModel> {
                     }
                 }
             });
+        } else if (Utils.isPdfFile(model.obj_name)) {
+            openWith(model, FileReturnActionEnum.OPEN_PDF);
         } else if (Utils.isTextMimeType(model.obj_name)) {
             openWith(model, FileReturnActionEnum.OPEN_TEXT_MIME);
         } else {
@@ -530,6 +533,9 @@ public class StarredQuickFragment extends BaseFragmentWithVM<StarredViewModel> {
 
                     } else if (TextUtils.equals(FileReturnActionEnum.OPEN_TEXT_MIME.name(), actionEnum.name())) {
                         MarkdownActivity.start(requireContext(), localFile.getAbsolutePath(), model.repo_id, model.path);
+
+                    } else if (TextUtils.equals(FileReturnActionEnum.OPEN_PDF.name(), actionEnum.name())) {
+                        PdfPreviewActivity.start(requireContext(), localFile.getAbsolutePath());
 
                     }
                 } else {
@@ -602,6 +608,9 @@ public class StarredQuickFragment extends BaseFragmentWithVM<StarredViewModel> {
                 } else if (TextUtils.equals(FileReturnActionEnum.OPEN_TEXT_MIME.name(), action)) {
 
                     MarkdownActivity.start(requireContext(), localFullPath, repoId, targetFile);
+                } else if (TextUtils.equals(FileReturnActionEnum.OPEN_PDF.name(), action)) {
+
+                    PdfPreviewActivity.start(requireContext(), localFullPath);
                 }
             }
         });

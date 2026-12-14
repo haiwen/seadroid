@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/open_with"
+        android:icon="@drawable/baseline_open_in_new_tab"
+        android:title="@string/file_action_open"
+        app:iconTint="@color/primary_icon_tint_color"
+        app:showAsAction="ifRoom" />
+</menu>

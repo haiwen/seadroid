@@ -153,6 +153,11 @@
 # JLatexMath uses Class.forName/getMethod/getDeclaredField internally
 -keep class org.scilab.forge.jlatexmath.** { *; }
 
+# ------------------------------ PDF Viewer (PdfiumAndroid) ------------------------------
+# pdfium-android does not ship consumer ProGuard rules, and libjniPdfium.so looks up
+# com/shockwave/pdfium/util/Size and com/shockwave/pdfium/PdfPasswordException via JNI FindClass.
+-keep class com.shockwave.pdfium.** { *; }
+
 # ------------------------------ Retrofit ------------------------------
 # Retrofit resolves the service method return type reflectively and requires
 # Call<Foo>/Single<Foo> to stay parameterized. Retrofit's consumer rules do not

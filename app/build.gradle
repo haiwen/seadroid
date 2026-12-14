@@ -190,6 +190,14 @@ android {
         viewBinding true
     }
 
+    packaging {
+        jniLibs {
+            // Both CMake (-DANDROID_STL=c++_shared) and pdfium-android ship libc++_shared.so;
+            // pickFirst keeps the app module's NDK build and avoids duplicate native lib errors.
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+
     testOptions {
         unitTests.includeAndroidResources = true
     }
@@ -327,6 +335,10 @@ android {
 
         //thanks: https://github.com/Baseflow/PhotoView
 //        implementation 'com.github.Chrisbanes:PhotoView:2.3.0'
+
+        // AndroidX and 16 KB page-size compatible fork of AndroidPdfViewer
+        // https://github.com/oothp/AndroidPdfViewer
+        implementation 'io.github.oothp:android-pdf-viewer:3.2.0-beta06'
 
         //https://jitpack.io
         implementation 'com.github.haiwen:MarkdownView:v0.19.4'

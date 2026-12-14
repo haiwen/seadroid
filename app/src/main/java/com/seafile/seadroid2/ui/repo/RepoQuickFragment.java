@@ -107,6 +107,7 @@ import com.seafile.seadroid2.ui.file.FileActivity;
 import com.seafile.seadroid2.ui.file_profile.FileProfileDialog;
 import com.seafile.seadroid2.ui.main.MainViewModel;
 import com.seafile.seadroid2.ui.markdown.MarkdownActivity;
+import com.seafile.seadroid2.ui.previewer.pdf.PdfPreviewActivity;
 import com.seafile.seadroid2.ui.media.image.CarouselImagePreviewActivity;
 import com.seafile.seadroid2.ui.media.player.CustomExoVideoPlayerActivity;
 import com.seafile.seadroid2.ui.office_doc.OfficeDocumentWebActivity;
@@ -1910,6 +1911,18 @@ public class RepoQuickFragment extends BaseFragmentWithVM<RepoViewModel> {
             return;
         }
 
+        if (Utils.isPdfFile(fileName)) {
+            File local = getLocalDestinationFile(dirent.repo_id, dirent.repo_name, dirent.full_path);
+            if (TextUtils.equals(dirent.id, dirent.local_file_id) && local.exists()) {
+                PdfPreviewActivity.start(requireContext(), local.getAbsolutePath());
+            } else {
+                Intent intent = FileActivity.start(requireContext(), dirent, FileReturnActionEnum.OPEN_PDF);
+                fileActivityLauncher.launch(intent);
+            }
+
+            return;
+        }
+
         if (Utils.isTextMimeType(fileName)) {
             File local = getLocalDestinationFile(dirent.repo_id, dirent.repo_name, dirent.full_path);
             if (TextUtils.equals(dirent.id, dirent.local_file_id) && local.exists()) {
@@ -2374,6 +2387,10 @@ public class RepoQuickFragment extends BaseFragmentWithVM<RepoViewModel> {
                 } else if (TextUtils.equals(FileReturnActionEnum.OPEN_TEXT_MIME.name(), action)) {
 
                     MarkdownActivity.start(requireContext(), localFullPath, repoId, targetFile);
+
+                } else if (TextUtils.equals(FileReturnActionEnum.OPEN_PDF.name(), action)) {
+
+                    PdfPreviewActivity.start(requireContext(), localFullPath);
 
                 } else if (TextUtils.equals(FileReturnActionEnum.SAVE_AS.name(), action)) {
                     checkMotionPhotoAndExport(destinationFile, FileReturnActionEnum.SAVE_AS);
