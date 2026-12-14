@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/edit_markdown"
+        android:icon="@drawable/baseline_rename_24"
+        android:title="@string/edit"
+        android:visible="false"
+        app:iconTint="@color/primary_icon_tint_color"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/toggle_word_wrap"
+        android:checkable="true"
+        android:title="@string/code_preview_word_wrap"
+        android:visible="false"
+        app:showAsAction="never" />
+</menu>
