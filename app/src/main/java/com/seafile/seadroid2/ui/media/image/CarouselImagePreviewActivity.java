@@ -5,7 +5,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.os.PersistableBundle;
 import android.text.TextUtils;
@@ -22,17 +21,20 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.Observer;
 import androidx.viewpager2.widget.ViewPager2;
 
-import com.blankj.utilcode.util.BarUtils;
 import com.blankj.utilcode.util.CollectionUtils;
 import com.blankj.utilcode.util.NetworkUtils;
 import com.chad.library.adapter4.BaseQuickAdapter;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.account.SupportAccountManager;
-import com.seafile.seadroid2.compat.ContextCompatKt;
 import com.seafile.seadroid2.config.ObjKey;
 import com.seafile.seadroid2.context.CopyMoveContext;
 import com.seafile.seadroid2.databinding.ActivityCarouselImagePreviewBinding;
@@ -151,13 +153,13 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         setContentView(binding.getRoot());
         initToolbar();
 
-        applyEdgeToEdge(binding.getRoot());
+        setupMediaInsets();
         registerCopyMoveLauncher();
 
         initParams(savedInstanceState);
 
-        initStatusBar();
         initNightMode();
+        initStatusBar();
         initSelfToolbar();
         initView();
         initPager();
@@ -239,13 +241,73 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
 
     }
 
+    private void setupMediaInsets() {
+        final View toolbarView = binding.toolbarActionbar;
+        final int toolbarPadLeft = toolbarView.getPaddingLeft();
+        final int toolbarPadTop = toolbarView.getPaddingTop();
+        final int toolbarPadRight = toolbarView.getPaddingRight();
+        final int toolbarPadBottom = toolbarView.getPaddingBottom();
+        final int toolbarInitialHeight = toolbarView.getLayoutParams() == null
+                ? ViewGroup.LayoutParams.WRAP_CONTENT : toolbarView.getLayoutParams().height;
+
+        final View galleryToolBar = binding.galleryToolBar;
+        final int galleryPadLeft = galleryToolBar.getPaddingLeft();
+        final int galleryPadTop = galleryToolBar.getPaddingTop();
+        final int galleryPadRight = galleryToolBar.getPaddingRight();
+        final int galleryPadBottom = galleryToolBar.getPaddingBottom();
+
+        final View thumbList = binding.thumbnailRecyclerView;
+        final int thumbPadLeft = thumbList.getPaddingLeft();
+        final int thumbPadTop = thumbList.getPaddingTop();
+        final int thumbPadRight = thumbList.getPaddingRight();
+        final int thumbPadBottom = thumbList.getPaddingBottom();
+
+        final int safeAreaMask = WindowInsetsCompat.Type.systemBars()
+                | WindowInsetsCompat.Type.displayCutout();
+
+        // Keep the ViewPager2 full-bleed edge-to-edge and inset only the top/bottom chrome bars.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (v, insets) -> {
+            Insets safeArea = insets.getInsets(safeAreaMask);
+
+            toolbarView.setPadding(
+                    toolbarPadLeft + safeArea.left,
+                    toolbarPadTop + safeArea.top,
+                    toolbarPadRight + safeArea.right,
+                    toolbarPadBottom);
+            if (toolbarInitialHeight > 0) {
+                ViewGroup.LayoutParams lp = toolbarView.getLayoutParams();
+                int targetHeight = toolbarInitialHeight + safeArea.top;
+                if (lp != null && lp.height != targetHeight) {
+                    lp.height = targetHeight;
+                    toolbarView.setLayoutParams(lp);
+                }
+            }
+
+            galleryToolBar.setPadding(
+                    galleryPadLeft + safeArea.left,
+                    galleryPadTop,
+                    galleryPadRight + safeArea.right,
+                    galleryPadBottom + safeArea.bottom);
+
+            thumbList.setPadding(
+                    thumbPadLeft + safeArea.left,
+                    thumbPadTop,
+                    thumbPadRight + safeArea.right,
+                    thumbPadBottom);
+
+            return insets;
+        });
+    }
+
     private void initStatusBar() {
-        //init status bar
-        int color = ContextCompatKt.getColorCompat(this, R.color.bar_background_color);
-        BarUtils.setStatusBarColor(this, color);
-        BarUtils.setStatusBarLightMode(this, !isNightMode);
-        BarUtils.setNavBarColor(this, color);
-        BarUtils.setNavBarLightMode(this, !isNightMode);
+        applySystemBarAppearance(!isNightMode);
+    }
+
+    private void applySystemBarAppearance(boolean lightBars) {
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(lightBars);
+        controller.setAppearanceLightNavigationBars(lightBars);
     }
 
     private void initNightMode() {
@@ -561,10 +623,6 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
                 binding.toolbarActionbar.setAlpha(0f);
                 binding.thumbnailRecyclerView.setVisibility(View.GONE);
                 binding.thumbnailRecyclerView.setAlpha(0f);
-
-//                binding.galleryDetail.setImageResource(R.drawable.baseline_info_grey_24);
-
-                setStatusBarAlpha(0);
             }
 
         } else if (a == 1f) {
@@ -574,15 +632,10 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
                 binding.toolbarActionbar.setAlpha(1f);
                 binding.thumbnailRecyclerView.setVisibility(View.VISIBLE);
                 binding.thumbnailRecyclerView.setAlpha(1f);
-
-//                binding.galleryDetail.setImageResource(R.drawable.baseline_info_24);
-                setStatusBarAlpha(255);
             }
         } else {
             binding.toolbarActionbar.setAlpha(a);
             binding.thumbnailRecyclerView.setAlpha(a);
-
-            setStatusBarAlpha(a);
 
             int v = binding.toolbarActionbar.getVisibility();
             if (v != View.VISIBLE) {
@@ -592,21 +645,6 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             }
         }
 
-    }
-
-    private void setStatusBarAlpha(float a) {
-        int alpha = (int) (a * 255);
-        setStatusBarAlpha(alpha);
-    }
-
-    private void setStatusBarAlpha(int alpha) {
-        BarUtils.setNavBarColor(this, isNightMode
-                ? ImagePreviewUtils.getGreyAlpha911(this, alpha)
-                : ImagePreviewUtils.getGreyAlpha000(this, alpha));
-
-        BarUtils.setStatusBarColor(this, isNightMode
-                ? ImagePreviewUtils.getGreyAlpha911(this, alpha)
-                : ImagePreviewUtils.getGreyAlpha000(this, alpha));
     }
 
     /**
@@ -681,12 +719,7 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
     }
 
     private void setBarLightMode(boolean visible) {
-        int color = visible ? ImagePreviewUtils.getGrey000(this) : ImagePreviewUtils.getGrey911(this);
-        BarUtils.setNavBarColor(this, visible ? color : Color.TRANSPARENT);
-        BarUtils.setStatusBarColor(this, visible ? color : Color.TRANSPARENT);
-
-        BarUtils.setStatusBarLightMode(this, visible);
-        BarUtils.setNavBarLightMode(this, visible);
+        applySystemBarAppearance(visible);
     }
 
 

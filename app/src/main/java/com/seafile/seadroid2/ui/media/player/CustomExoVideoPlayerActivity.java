@@ -4,13 +4,22 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.view.OrientationEventListener;
 import android.view.View;
+import android.view.ViewGroup;
 
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.lifecycle.Observer;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
@@ -27,7 +36,6 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.TimeBar;
 
 import com.blankj.utilcode.util.AppUtils;
-import com.blankj.utilcode.util.BarUtils;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.SeafException;
 import com.seafile.seadroid2.account.Account;
@@ -73,14 +81,21 @@ public class CustomExoVideoPlayerActivity extends BaseActivityWithVM<PlayerViewM
     }
 
     @Override
+    protected void enableEdgeToEdge() {
+        EdgeToEdge.enable(this,
+                SystemBarStyle.dark(Color.TRANSPARENT),
+                SystemBarStyle.dark(Color.TRANSPARENT));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         binding = ActivityExoPlayerBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
-        BarUtils.setNavBarVisibility(this, false);
-        BarUtils.setStatusBarVisibility(this, false);
+        hideSystemBars();
+        setupPlayerInsets();
 
         Intent intent = getIntent();
         if (!intent.hasExtra("repoId")) {
@@ -126,6 +141,53 @@ public class CustomExoVideoPlayerActivity extends BaseActivityWithVM<PlayerViewM
         initUI();
 
         initViewModel();
+    }
+
+    private void hideSystemBars() {
+        WindowInsetsControllerCompat insetsController =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        insetsController.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        insetsController.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    private void setupPlayerInsets() {
+        final ViewGroup.MarginLayoutParams backLp =
+                (ViewGroup.MarginLayoutParams) binding.back.getLayoutParams();
+        final int backBaseTopMargin = backLp.topMargin;
+        final int backBaseStartMargin = backLp.getMarginStart();
+
+        final View progressContainer = binding.progressContainer;
+        final int progressPadLeft = progressContainer.getPaddingLeft();
+        final int progressPadTop = progressContainer.getPaddingTop();
+        final int progressPadRight = progressContainer.getPaddingRight();
+        final int progressPadBottom = progressContainer.getPaddingBottom();
+
+        // Keep video playback full-bleed while ensuring overlay controls stay clear of display
+        // cutouts and system navigation bars (including side-positioned 3-button bars in landscape).
+        ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (v, insets) -> {
+            Insets safeArea = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            Insets navBars = insets.getInsetsIgnoringVisibility(
+                    WindowInsetsCompat.Type.navigationBars());
+            int leftInset = Math.max(safeArea.left, navBars.left);
+            int rightInset = Math.max(safeArea.right, navBars.right);
+            int bottomInset = Math.max(safeArea.bottom, navBars.bottom);
+            boolean isRtl = v.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+
+            ViewGroup.MarginLayoutParams lp =
+                    (ViewGroup.MarginLayoutParams) binding.back.getLayoutParams();
+            lp.topMargin = backBaseTopMargin + safeArea.top;
+            lp.setMarginStart(backBaseStartMargin + (isRtl ? rightInset : leftInset));
+            binding.back.setLayoutParams(lp);
+
+            progressContainer.setPadding(
+                    progressPadLeft + leftInset,
+                    progressPadTop,
+                    progressPadRight + rightInset,
+                    progressPadBottom + bottomInset);
+            return insets;
+        });
     }
 
     private void initOrientationListener() {

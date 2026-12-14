@@ -3,7 +3,6 @@ package com.seafile.seadroid2.ui.editor;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -11,18 +10,12 @@ import android.text.TextWatcher;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.Toolbar;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsAnimationCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.Observer;
 
 import com.blankj.utilcode.util.EncryptUtils;
@@ -48,7 +41,6 @@ import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.List;
 
 import io.reactivex.functions.Consumer;
 
@@ -86,13 +78,16 @@ public class EditorActivity extends BaseActivityWithVM<EditorViewModel> {
     }
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        // The blue Toolbar background extends into the status bar/navigation bar area, so system bar icons must stay light
+    protected void enableEdgeToEdge() {
+        // The blue Toolbar and dark editor background extend behind the system bars, so icons stay light.
         EdgeToEdge.enable(this,
                 SystemBarStyle.dark(Color.TRANSPARENT),
                 SystemBarStyle.dark(Color.TRANSPARENT));
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
 
         binding = ActivityEditorBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
@@ -214,59 +209,7 @@ public class EditorActivity extends BaseActivityWithVM<EditorViewModel> {
     }
 
     private void adaptInputMethod() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ViewCompat.setWindowInsetsAnimationCallback(binding.editScroll, new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP) {
-
-                        //                        private boolean lastImeVisible = false;
-                        private int startHeight = 0;
-                        private int lastDiffH = 0;
-
-                        @Override
-                        public void onPrepare(@NonNull WindowInsetsAnimationCompat animation) {
-                            if (startHeight == 0) {
-                                startHeight = binding.editScroll.getHeight();
-                            }
-                        }
-
-                        @NonNull
-                        @Override
-                        public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets,
-                                                             @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
-                            Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
-                            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-
-                            Insets diff = Insets.subtract(imeInsets, systemBars);
-                            Insets maxDiff = Insets.max(diff, Insets.NONE);
-
-                            int diffH = Math.abs(maxDiff.top - maxDiff.bottom);
-
-                            ViewGroup.MarginLayoutParams layoutParams = (ViewGroup.MarginLayoutParams) binding.editScroll.getLayoutParams();
-                            layoutParams.bottomMargin = diffH;
-                            binding.editScroll.setLayoutParams(layoutParams);
-
-                            lastDiffH = diffH;
-                            return insets;
-                        }
-                    }
-            );
-        } else {
-            // <= Android R
-            binding.editScroll.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-                int lastBottom = 0;
-
-                @Override
-                public void onGlobalLayout() {
-                    WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(binding.editScroll);
-                    if (insets != null) {
-                        int bottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-                        if (lastBottom != 0 && bottom == 0) {
-                            binding.editScroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                        }
-                        lastBottom = bottom;
-                    }
-                }
-            });
-        }
+        applyImeBottomInset(binding.editScroll, false);
     }
 
     /**

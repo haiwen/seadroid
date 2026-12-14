@@ -5,7 +5,6 @@ import static com.seafile.seadroid2.config.Constants.DP.DP_8;
 
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.TextUtils;
@@ -16,7 +15,6 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -30,10 +28,6 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.Toolbar;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsAnimationCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.Observer;
 
 import com.blankj.utilcode.util.FileUtils;
@@ -255,61 +249,7 @@ public class FileProfileEditorActivity extends BaseActivityWithVM<SDocViewModel>
     }
 
     private void adaptInputMethod() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ViewCompat.setWindowInsetsAnimationCallback(binding.container, new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP) {
-
-                        private int startHeight = 0;
-
-                        @Override
-                        public void onPrepare(@NonNull WindowInsetsAnimationCompat animation) {
-                            if (startHeight == 0) {
-                                startHeight = binding.viewPlaceholder.getHeight();
-                            }
-                        }
-
-                        @NonNull
-                        @Override
-                        public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets,
-                                                             @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
-                            Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
-                            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-
-                            Insets diff = Insets.subtract(imeInsets, systemBars);
-                            Insets maxDiff = Insets.max(diff, Insets.NONE);
-
-                            int diffH = Math.abs(maxDiff.top - maxDiff.bottom);
-
-                            ViewGroup.LayoutParams layoutParams = binding.viewPlaceholder.getLayoutParams();
-                            layoutParams.height = diffH;
-                            binding.viewPlaceholder.setLayoutParams(layoutParams);
-
-                            return insets;
-                        }
-                    }
-            );
-        } else {
-            // <= Android R
-            binding.viewPlaceholder.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-                int lastBottom = 0;
-
-                @Override
-                public void onGlobalLayout() {
-                    WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(binding.viewPlaceholder);
-                    if (insets != null) {
-                        int bottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-                        if (lastBottom != 0 && bottom == 0) {
-                            binding.viewPlaceholder.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                        }
-
-                        ViewGroup.LayoutParams layoutParams = binding.viewPlaceholder.getLayoutParams();
-                        layoutParams.height = bottom;
-                        binding.viewPlaceholder.setLayoutParams(layoutParams);
-
-                        lastBottom = bottom;
-                    }
-                }
-            });
-        }
+        applyImeBottomInset(binding.viewPlaceholder, true);
     }
 
     private MenuItem editMenuItem;

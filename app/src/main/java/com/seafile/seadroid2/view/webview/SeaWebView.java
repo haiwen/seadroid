@@ -188,7 +188,7 @@ public class SeaWebView extends NestedWebView {
             }
             break;
             case WebViewActionConstant.PAGE_STATUS_HEIGHT_GET: {
-                strategy = new PageStatusHeightGetStrategy();
+                strategy = new PageStatusHeightGetStrategy(this);
             }
             break;
             default:

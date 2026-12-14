@@ -3,6 +3,7 @@ package com.seafile.seadroid2.ui;
 import android.content.Intent;
 import android.os.Bundle;
 
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -32,10 +33,12 @@ public class LockedActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        // Show a splash screen as backdrop so the user never sees app content.
+        // Install splash screen and enable edge-to-edge before super.onCreate().
+        SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
+        EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
 
-        // Show a splash screen as backdrop so the user never sees app content
-        SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
         splashScreen.setKeepOnScreenCondition(() -> true);
 
         showBiometricPrompt();

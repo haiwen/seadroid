@@ -25,6 +25,9 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.exifinterface.media.ExifInterface;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
@@ -33,7 +36,6 @@ import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 
-import com.blankj.utilcode.util.BarUtils;
 import com.blankj.utilcode.util.FileUtils;
 import com.blankj.utilcode.util.ScreenUtils;
 import com.blankj.utilcode.util.SizeUtils;
@@ -334,11 +336,20 @@ public class PhotoFragment extends BaseFragment {
             }
         });
 
-        // live photo
-        FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) binding.btnLivePhoto.getLayoutParams();
-        fl.topMargin = BarUtils.getStatusBarHeight() + CarouselImagePreviewActivity.actionbarHeight + Constants.DP.DP_8;
-        fl.leftMargin = Constants.DP.DP_8;
-        binding.btnLivePhoto.setLayoutParams(fl);
+        // Position the Live Photo badge below the status bar / display cutout and toolbar.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.btnLivePhoto, (v, insets) -> {
+            Insets safeArea = insets.getInsets(WindowInsetsCompat.Type.statusBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) v.getLayoutParams();
+            int actionBarHeight = CarouselImagePreviewActivity.actionbarHeight > 0
+                    ? CarouselImagePreviewActivity.actionbarHeight
+                    : CarouselImagePreviewActivity.getActionBarSize(v.getContext());
+            fl.topMargin = safeArea.top + actionBarHeight + Constants.DP.DP_8;
+            fl.leftMargin = safeArea.left + Constants.DP.DP_8;
+            v.setLayoutParams(fl);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(binding.btnLivePhoto);
 
         // desc
         TextView descTextView = binding.errorView.findViewById(R.id.desc);

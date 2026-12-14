@@ -1,11 +1,13 @@
 package com.seafile.seadroid2.ui.base.fragment;
 
+import android.app.Activity;
 import android.widget.FrameLayout;
 
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.window.layout.WindowMetricsCalculator;
 
-import com.blankj.utilcode.util.BarUtils;
-import com.blankj.utilcode.util.ScreenUtils;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
@@ -31,11 +33,17 @@ public abstract class BaseBottomSheetDialogFragment extends BottomSheetDialogFra
 //        ((View) getLayoutRootView().getParent()).setBackgroundResource(R.color.transparent);
 
         BottomSheetDialog dialog = (BottomSheetDialog) getDialog();
+        if (dialog == null) {
+            return;
+        }
         FrameLayout bottomSheet = dialog.getDelegate().findViewById(R.id.design_bottom_sheet);
 
         if (bottomSheet != null) {
-            CoordinatorLayout.LayoutParams layoutParams = (CoordinatorLayout.LayoutParams) bottomSheet.getLayoutParams();
-            layoutParams.height = getHeight();
+            int height = getHeight();
+            if (height > 0) {
+                CoordinatorLayout.LayoutParams layoutParams = (CoordinatorLayout.LayoutParams) bottomSheet.getLayoutParams();
+                layoutParams.height = height;
+            }
             behavior = BottomSheetBehavior.from(bottomSheet);
             behavior.setState(BottomSheetBehavior.STATE_HALF_EXPANDED);
         }
@@ -50,16 +58,24 @@ public abstract class BaseBottomSheetDialogFragment extends BottomSheetDialogFra
 ////
 //
     /**
-     * Get the screen height
+     * Get the available window height excluding the bottom navigation bar inset.
      *
-     * @return height
+     * @return height in pixels, or 0 if not attached to an Activity
      */
     private int getHeight() {
-        int height = ScreenUtils.getScreenHeight();
-        if (BarUtils.isNavBarVisible(getActivity().getWindow())) {
-            height -= BarUtils.getNavBarHeight();
+        Activity activity = getActivity();
+        if (activity == null) {
+            return 0;
         }
-        return height;
+        int height = WindowMetricsCalculator.getOrCreate()
+                .computeCurrentWindowMetrics(activity)
+                .getBounds()
+                .height();
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(activity.getWindow().getDecorView());
+        if (insets != null) {
+            height -= insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+        }
+        return Math.max(0, height);
     }
 
     public BottomSheetBehavior<FrameLayout> getBehavior() {

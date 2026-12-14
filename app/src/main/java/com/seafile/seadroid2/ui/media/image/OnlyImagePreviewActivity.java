@@ -2,15 +2,20 @@ package com.seafile.seadroid2.ui.media.image;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.Observer;
 
-import com.blankj.utilcode.util.BarUtils;
 import com.blankj.utilcode.util.CollectionUtils;
 import com.seafile.seadroid2.databinding.ActivityOnlyImagePreviewBinding;
 import com.seafile.seadroid2.ui.adapter.ViewPager2Adapter;
@@ -47,14 +52,24 @@ public class OnlyImagePreviewActivity extends BaseActivityWithVM<ImagePreviewVie
     }
 
     @Override
+    protected void enableEdgeToEdge() {
+        EdgeToEdge.enable(this,
+                SystemBarStyle.dark(Color.TRANSPARENT),
+                SystemBarStyle.dark(Color.TRANSPARENT));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         binding = ActivityOnlyImagePreviewBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
-        BarUtils.setNavBarVisibility(this, false);
-        BarUtils.setStatusBarVisibility(this, false);
+        WindowInsetsControllerCompat insetsController =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        insetsController.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        insetsController.hide(WindowInsetsCompat.Type.systemBars());
 
         if (savedInstanceState != null) {
             imageUrls = savedInstanceState.getStringArrayList("image_urls");
