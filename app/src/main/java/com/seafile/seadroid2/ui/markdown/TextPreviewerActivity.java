@@ -16,6 +16,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.FileProvider;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
@@ -41,6 +42,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -49,9 +52,34 @@ import java.util.Objects;
 public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
     private static final String TAG = "TextPreviewActivity";
     private static final String PREVIEW_URL = "https://preview.local/text";
+    private static final String ASSET_URL_PREFIX = "https://preview.local/assets/";
+    private static final String ASSET_DIR = "code_preview/";
+    private static final String STATE_WORD_WRAP = "word_wrap";
+
+    private static final String CSP_CODE_PREVIEW =
+            "default-src 'none'; script-src https://preview.local; style-src 'unsafe-inline' https://preview.local;";
+    private static final String CSP_PLAIN_TEXT =
+            "default-src 'none'; style-src 'unsafe-inline';";
+
+    private static final Map<String, String> ALLOWED_ASSETS;
+
+    static {
+        Map<String, String> assets = new HashMap<>();
+        assets.put("highlight.min.js", "application/javascript");
+        assets.put("code_preview.js", "application/javascript");
+        assets.put("code_preview.css", "text/css");
+        assets.put("github.min.css", "text/css");
+        assets.put("github-dark.min.css", "text/css");
+        ALLOWED_ASSETS = Collections.unmodifiableMap(assets);
+    }
+
     private ActivityTextPreviewBinding binding;
     private String path, repoId, fullPathInRemote;
     private PermissionEntity repoPermission;
+    @Nullable
+    private String codeLanguage;
+    private boolean isCodeMode = false;
+    private boolean isWordWrap = false;
 
     public static void start(Context context, String localPath, String repoId, String target_file) {
         Intent starter = new Intent(context, TextPreviewerActivity.class);
@@ -67,6 +95,7 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
         outState.putString("local_path", path);
         outState.putString("repo_id", repoId);
         outState.putString("full_path", fullPathInRemote);
+        outState.putBoolean(STATE_WORD_WRAP, isWordWrap);
     }
 
     @Override
@@ -82,6 +111,7 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
             path = savedInstanceState.getString("local_path");
             repoId = savedInstanceState.getString("repo_id");
             fullPathInRemote = savedInstanceState.getString("full_path");
+            isWordWrap = savedInstanceState.getBoolean(STATE_WORD_WRAP, false);
         } else {
             Intent intent = getIntent();
             path = intent.getStringExtra("local_path");
@@ -94,6 +124,8 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
             return;
         }
 
+        codeLanguage = CodeLanguageResolver.resolveLanguage(path);
+        updateCodeMode();
         initWebView();
 
         getActionBarToolbar().setNavigationOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
@@ -112,8 +144,24 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
     protected void onResume() {
         super.onResume();
         if (path != null) {
+            boolean previousCodeMode = isCodeMode;
+            updateCodeMode();
+            if (binding != null && binding.webView != null) {
+                binding.webView.getSettings().setJavaScriptEnabled(isCodeMode);
+            }
+            if (previousCodeMode != isCodeMode) {
+                invalidateOptionsMenu();
+            }
             loadTextContent();
         }
+    }
+
+    private void updateCodeMode() {
+        File file = path != null ? new File(path) : null;
+        isCodeMode = file != null
+                && file.exists()
+                && file.isFile()
+                && CodeLanguageResolver.shouldHighlight(path, file.length());
     }
 
     private void loadTextContent() {
@@ -127,20 +175,25 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
 
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean isNight = mode == Configuration.UI_MODE_NIGHT_YES;
-        if (isNight && WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+        if (!isCodeMode && isNight && WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
             WebSettingsCompat.setForceDark(webSettings, WebSettingsCompat.FORCE_DARK_ON);
         }
 
-        String css = getCss(isNight);
+        String plainCss = getCss(isNight);
 
         binding.webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (request == null || request.getUrl() == null || !request.isForMainFrame()) {
+                if (request == null || request.getUrl() == null) {
                     return build404Response();
                 }
 
-                if (!PREVIEW_URL.equalsIgnoreCase(request.getUrl().toString())) {
+                String url = request.getUrl().toString();
+                if (!request.isForMainFrame()) {
+                    return interceptCodeAsset(url);
+                }
+
+                if (!PREVIEW_URL.equalsIgnoreCase(url)) {
                     return build404Response();
                 }
 
@@ -151,9 +204,25 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
                 }
 
                 try {
+                    boolean highlightNow = codeLanguage != null
+                            && CodeLanguageResolver.shouldHighlight(path, file.length());
                     InputStream source = new BufferedInputStream(new FileInputStream(file));
-                    InputStream stream = new EscapedHtmlInputStream(source, css);
-                    return new WebResourceResponse("text/html", "UTF-8", stream);
+                    InputStream stream;
+                    Map<String, String> headers = new HashMap<>();
+                    if (highlightNow) {
+                        stream = new EscapedHtmlInputStream(
+                                source,
+                                buildCodeHeadHtml(codeLanguage, isNight, isWordWrap),
+                                buildCodeTailHtml());
+                        headers.put("Content-Security-Policy", CSP_CODE_PREVIEW);
+                    } else {
+                        stream = new EscapedHtmlInputStream(
+                                source,
+                                buildPlainHeadHtml(plainCss),
+                                "</div></body></html>");
+                        headers.put("Content-Security-Policy", CSP_PLAIN_TEXT);
+                    }
+                    return new WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, stream);
                 } catch (Exception e) {
                     SafeLogs.e(TAG, "shouldInterceptRequest failed to read file", e.getMessage());
                     view.post(() -> Toasts.show(R.string.file_not_found));
@@ -163,10 +232,55 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
         });
     }
 
+    private WebResourceResponse interceptCodeAsset(String url) {
+        if (!isCodeMode || !url.startsWith(ASSET_URL_PREFIX)) {
+            return build404Response();
+        }
+        String assetName = url.substring(ASSET_URL_PREFIX.length());
+        String mimeType = ALLOWED_ASSETS.get(assetName);
+        if (mimeType == null) {
+            return build404Response();
+        }
+        try {
+            InputStream assetStream = getAssets().open(ASSET_DIR + assetName);
+            return new WebResourceResponse(mimeType, "UTF-8", 200, "OK", Collections.emptyMap(), assetStream);
+        } catch (IOException e) {
+            SafeLogs.e(TAG, "Failed to open code preview asset: " + assetName, e.getMessage());
+            return build404Response();
+        }
+    }
+
+    private String buildPlainHeadHtml(String css) {
+        return "<!DOCTYPE html><html><head>"
+                + "<meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=yes\">"
+                + "<style>" + css + "</style></head><body><div class=\"content\">";
+    }
+
+    private String buildCodeHeadHtml(String language, boolean isNight, boolean wordWrap) {
+        String themeCss = isNight ? "github-dark.min.css" : "github.min.css";
+        String bodyClass = (isNight ? "theme-dark" : "theme-light") + (wordWrap ? " wrap" : "");
+        return "<!DOCTYPE html><html><head>"
+                + "<meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=yes\">"
+                + "<link rel=\"stylesheet\" href=\"" + ASSET_URL_PREFIX + themeCss + "\">"
+                + "<link rel=\"stylesheet\" href=\"" + ASSET_URL_PREFIX + "code_preview.css\">"
+                + "</head><body class=\"" + bodyClass + "\">"
+                + "<div id=\"code-container\">"
+                + "<pre class=\"code-fallback\"><code id=\"code-source\" data-lang=\"" + language + "\">";
+    }
+
+    private String buildCodeTailHtml() {
+        return "</code></pre></div>"
+                + "<script src=\"" + ASSET_URL_PREFIX + "highlight.min.js\"></script>"
+                + "<script src=\"" + ASSET_URL_PREFIX + "code_preview.js\"></script>"
+                + "</body></html>";
+    }
+
     @NonNull
     private WebSettings getWebSettings() {
         WebSettings webSettings = binding.webView.getSettings();
-        webSettings.setJavaScriptEnabled(false);
+        webSettings.setJavaScriptEnabled(isCodeMode);
         webSettings.setAllowFileAccess(false);
         webSettings.setAllowContentAccess(false);
         webSettings.setAllowFileAccessFromFileURLs(false);
@@ -202,14 +316,10 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
         private static final byte[] LT = "&lt;".getBytes(StandardCharsets.UTF_8);
         private static final byte[] GT = "&gt;".getBytes(StandardCharsets.UTF_8);
 
-        public EscapedHtmlInputStream(InputStream source, String css) {
+        public EscapedHtmlInputStream(InputStream source, String headHtml, String tailHtml) {
             this.source = source;
-            String headStr = "<!DOCTYPE html><html><head>"
-                    + "<meta charset=\"utf-8\">"
-                    + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, user-scalable=yes\">"
-                    + "<style>" + css + "</style></head><body><div class=\"content\">";
-            this.head = headStr.getBytes(StandardCharsets.UTF_8);
-            this.tail = "</div></body></html>".getBytes(StandardCharsets.UTF_8);
+            this.head = headHtml.getBytes(StandardCharsets.UTF_8);
+            this.tail = tailHtml.getBytes(StandardCharsets.UTF_8);
         }
 
         @Override
@@ -346,17 +456,32 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        if (repoPermission != null && repoPermission.modify) {
-            getActionBarToolbar().inflateMenu(R.menu.markdown_view_menu);
-            return true;
+        getMenuInflater().inflate(R.menu.text_preview_menu, menu);
+        MenuItem editItem = menu.findItem(R.id.edit_markdown);
+        if (editItem != null) {
+            editItem.setVisible(repoPermission != null && repoPermission.modify);
         }
-        return false;
+        MenuItem wrapItem = menu.findItem(R.id.toggle_word_wrap);
+        if (wrapItem != null) {
+            wrapItem.setVisible(isCodeMode);
+            wrapItem.setChecked(isWordWrap);
+        }
+        return true;
     }
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == R.id.edit_markdown) {
+        int id = item.getItemId();
+        if (id == R.id.edit_markdown) {
             edit();
+            return true;
+        } else if (id == R.id.toggle_word_wrap) {
+            isWordWrap = !isWordWrap;
+            item.setChecked(isWordWrap);
+            if (binding != null && binding.webView != null) {
+                binding.webView.evaluateJavascript("window.setCodeWrap(" + isWordWrap + ");", null);
+            }
+            return true;
         }
         return super.onOptionsItemSelected(item);
     }

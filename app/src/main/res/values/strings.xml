@@ -864,6 +864,7 @@
     <string name="tip_stop_transfer_when_switch_or_logout">Files are transferring, do you still want to switch/exit?</string>
     <string name="tip_leave_share">Do you want to leave share?</string>
 
-
+    <!-- Code preview -->
+    <string name="code_preview_word_wrap">Word wrap</string>
 
 </resources>

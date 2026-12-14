@@ -1,0 +1,110 @@
+:root {
+    --code-bg: #ffffff;
+    --code-fg: #24292f;
+    --gutter-bg: #f6f8fa;
+    --gutter-fg: #6e7781;
+    --gutter-border: #d0d7de;
+}
+
+body.theme-dark {
+    --code-bg: #0d1117;
+    --code-fg: #c9d1d9;
+    --gutter-bg: #161b22;
+    --gutter-fg: #8b949e;
+    --gutter-border: #30363d;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--code-bg);
+    color: var(--code-fg);
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+}
+
+#code-container {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+pre.code-fallback {
+    margin: 0;
+    padding: 12px;
+    white-space: pre;
+    tab-size: 4;
+}
+
+.hljs {
+    background: transparent !important;
+    padding: 0 !important;
+}
+
+table.code-table {
+    border-collapse: collapse;
+    border-spacing: 0;
+    width: 100%;
+    min-width: 100%;
+    table-layout: auto;
+}
+
+td.line-num {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 44px;
+    padding: 0 10px 0 8px;
+    text-align: right;
+    vertical-align: top;
+    user-select: none;
+    -webkit-user-select: none;
+    background-color: var(--gutter-bg);
+    color: var(--gutter-fg);
+    border-right: 1px solid var(--gutter-border);
+    white-space: nowrap;
+}
+
+td.line-num::before {
+    content: attr(data-line);
+}
+
+td.line-code {
+    padding: 0 16px 0 12px;
+    vertical-align: top;
+    white-space: pre;
+    tab-size: 4;
+    width: 100%;
+}
+
+tr.code-row:first-child td {
+    padding-top: 8px;
+}
+
+tr.code-row:last-child td {
+    padding-bottom: 16px;
+}
+
+body.wrap #code-container {
+    overflow-x: hidden;
+}
+
+body.wrap table.code-table {
+    table-layout: fixed;
+}
+
+body.wrap td.line-num {
+    width: 52px;
+}
+
+body.wrap td.line-code {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}

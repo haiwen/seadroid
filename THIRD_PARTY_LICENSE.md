@@ -42,3 +42,10 @@ The third party software included and used by this project is:
    Placed at libs/library-1.2.2.jar.  
    The jar file must be included in the Seafile APK.  
    see https://github.com/chrisbanes/PhotoView
+
+
+ * highlight.js 11.11.1 (minified common bundle + github / github-dark themes).
+   Copyright (c) 2006, Ivan Sagalaev.
+   Licensed under BSD-3-Clause License.
+   Placed at app/src/main/assets/code_preview/.
+   See https://github.com/highlightjs/highlight.js
