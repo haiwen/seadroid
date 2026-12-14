@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.viewpager.widget.PagerAdapter;
@@ -304,11 +305,17 @@ public class BottomSheetActionViewPager {
     }
 
     private void applyEdgeToEdge(View view) {
+        final int padLeft = view.getPaddingLeft();
+        final int padTop = view.getPaddingTop();
+        final int padRight = view.getPaddingRight();
+        final int padBottom = view.getPaddingBottom();
         ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
-            int bottomInset = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) view.getLayoutParams();
-            lp.bottomMargin = bottomInset;
-            v.setLayoutParams(lp);
+            Insets safeArea = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(padLeft + safeArea.left,
+                    padTop,
+                    padRight + safeArea.right,
+                    padBottom + safeArea.bottom);
             return insets;
         });
     }

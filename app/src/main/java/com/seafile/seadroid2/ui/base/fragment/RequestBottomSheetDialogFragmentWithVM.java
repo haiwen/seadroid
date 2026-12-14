@@ -1,13 +1,11 @@
 package com.seafile.seadroid2.ui.base.fragment;
 
 import android.app.Dialog;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -15,10 +13,6 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsAnimationCompat;
-import androidx.core.view.WindowInsetsCompat;
 
 import com.blankj.utilcode.util.KeyboardUtils;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
@@ -26,9 +20,8 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
+import com.seafile.seadroid2.ui.base.BaseActivity;
 import com.seafile.seadroid2.ui.dialog_fragment.listener.OnRefreshDataListener;
-
-import java.util.List;
 
 public abstract class RequestBottomSheetDialogFragmentWithVM<VM extends BaseViewModel> extends BaseBottomSheetDialogFragmentWithVM<VM> {
     /**
@@ -182,60 +175,7 @@ public abstract class RequestBottomSheetDialogFragmentWithVM<VM extends BaseView
     }
 
     private void initRootView() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ViewCompat.setWindowInsetsAnimationCallback(rootView.getRootView(), new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP) {
-
-//                        private boolean lastImeVisible = false;
-                        private int startHeight = 0;
-                        private int lastDiffH = 0;
-
-                        @Override
-                        public void onPrepare(@NonNull WindowInsetsAnimationCompat animation) {
-                            if (startHeight == 0) {
-                                startHeight = rootView.getHeight();
-                            }
-                        }
-
-                        @NonNull
-                        @Override
-                        public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets,
-                                                             @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
-                            Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
-                            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-
-                            Insets diff = Insets.subtract(imeInsets, systemBars);
-                            Insets maxDiff = Insets.max(diff, Insets.NONE);
-
-                            int diffH = Math.abs(maxDiff.top - maxDiff.bottom);
-
-                            ViewGroup.MarginLayoutParams layoutParams = (ViewGroup.MarginLayoutParams) rootView.getLayoutParams();
-                            layoutParams.bottomMargin = diffH;
-                            rootView.setLayoutParams(layoutParams);
-
-                            lastDiffH = diffH;
-                            return insets;
-                        }
-                    }
-            );
-        } else {
-            // <= Android R
-            rootView.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-                int lastBottom = 0;
-
-                @Override
-                public void onGlobalLayout() {
-                    WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(rootView);
-                    if (insets != null) {
-                        int bottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-                        if (lastBottom != 0 && bottom == 0) {
-                            dismiss();
-                            rootView.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                        }
-                        lastBottom = bottom;
-                    }
-                }
-            });
-        }
+        BaseActivity.applyImeBottomInset(rootView, false);
     }
 
     protected void initView(LinearLayout containerView) {

@@ -22,6 +22,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.view.ViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
@@ -443,6 +444,8 @@ public class MainActivity extends BaseActivity {
         binding.railDivider.setVisibility(visibility);
         binding.navBottomView.setVisibility(useRail ? View.GONE : View.VISIBLE);
         syncNavigationSelection(currentTabId);
+        // Re-dispatch window insets because root bottom padding depends on navBottomView visibility.
+        ViewCompat.requestApplyInsets(binding.getRoot());
     }
 
     private void onBottomNavItemDoubleTap(MenuItem item) {

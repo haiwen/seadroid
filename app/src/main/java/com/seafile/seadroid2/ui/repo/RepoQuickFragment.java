@@ -36,6 +36,8 @@ import androidx.appcompat.view.ActionMode;
 import androidx.appcompat.widget.SearchView;
 import androidx.core.view.MenuHost;
 import androidx.core.view.MenuProvider;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
@@ -219,6 +221,8 @@ public class RepoQuickFragment extends BaseFragmentWithVM<RepoViewModel> {
                 closeActionMode();
             }
             lastKnownOrientation = newConfig.orientation;
+        } else if (actionMode != null && activity != null) {
+            activity.getWindow().getDecorView().post(this::constrainActionModeBarToContent);
         }
     }
 
@@ -1635,9 +1639,22 @@ public class RepoQuickFragment extends BaseFragmentWithVM<RepoViewModel> {
             return;
         }
 
+        int topInset = 0;
+        WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(actionModeBar);
+        if (rootInsets != null) {
+            topInset = rootInsets.getInsets(WindowInsetsCompat.Type.statusBars()
+                    | WindowInsetsCompat.Type.displayCutout()).top;
+        }
+
         ViewGroup.LayoutParams layoutParams = actionModeBar.getLayoutParams();
         if (layoutParams != null) {
             layoutParams.width = contentContainer.getWidth();
+            if (layoutParams instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) layoutParams).topMargin = topInset;
+                actionModeBar.setTranslationY(0f);
+            } else {
+                actionModeBar.setTranslationY(topInset);
+            }
             actionModeBar.setLayoutParams(layoutParams);
         }
         actionModeBar.setTranslationX(contentContainer.getLeft());

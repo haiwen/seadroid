@@ -37,12 +37,13 @@ public class LongTextSelectorActivity extends BaseActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
         binding = FragmentSelectorLongTextBinding.inflate(getLayoutInflater());
         toolbarBinding = ToolbarActionbarForSelectorBinding.bind(binding.toolbar.getRoot());
 
-        super.onCreate(savedInstanceState);
         setContentView(binding.getRoot());
-        applyEdgeToEdge(binding.getRoot());
+        applyEdgeToEdge(binding.getRoot(), binding.toolbar.getRoot());
 
         if (getIntent() != null && getIntent().hasExtra("inputValue")) {
             inputValue = getIntent().getStringExtra("inputValue");

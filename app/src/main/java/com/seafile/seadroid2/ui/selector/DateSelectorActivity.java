@@ -45,14 +45,14 @@ public class DateSelectorActivity extends BaseActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
         binding = FragmentSelectorDateBinding.inflate(getLayoutInflater());
         toolbarBinding = ToolbarActionbarForSelectorBinding.bind(binding.toolbar.getRoot());
 
-        super.onCreate(savedInstanceState);
-
         setContentView(binding.getRoot());
 
-        applyEdgeToEdge(binding.getRoot());
+        applyEdgeToEdge(binding.getRoot(), binding.toolbar.getRoot());
 
         if (getIntent() != null) {
             columnKey = getIntent().getStringExtra("columnKey");
