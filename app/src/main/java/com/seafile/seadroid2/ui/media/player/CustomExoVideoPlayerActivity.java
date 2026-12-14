@@ -164,25 +164,28 @@ public class CustomExoVideoPlayerActivity extends BaseActivityWithVM<PlayerViewM
         final int progressPadBottom = progressContainer.getPaddingBottom();
 
         // Keep video playback full-bleed while ensuring overlay controls stay clear of display
-        // cutouts and system navigation gestures.
+        // cutouts and system navigation bars (including side-positioned 3-button bars in landscape).
         ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (v, insets) -> {
             Insets safeArea = insets.getInsets(WindowInsetsCompat.Type.systemBars()
                     | WindowInsetsCompat.Type.displayCutout());
             Insets navBars = insets.getInsetsIgnoringVisibility(
                     WindowInsetsCompat.Type.navigationBars());
+            int leftInset = Math.max(safeArea.left, navBars.left);
+            int rightInset = Math.max(safeArea.right, navBars.right);
+            int bottomInset = Math.max(safeArea.bottom, navBars.bottom);
             boolean isRtl = v.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
 
             ViewGroup.MarginLayoutParams lp =
                     (ViewGroup.MarginLayoutParams) binding.back.getLayoutParams();
             lp.topMargin = backBaseTopMargin + safeArea.top;
-            lp.setMarginStart(backBaseStartMargin + (isRtl ? safeArea.right : safeArea.left));
+            lp.setMarginStart(backBaseStartMargin + (isRtl ? rightInset : leftInset));
             binding.back.setLayoutParams(lp);
 
             progressContainer.setPadding(
-                    progressPadLeft + safeArea.left,
+                    progressPadLeft + leftInset,
                     progressPadTop,
-                    progressPadRight + safeArea.right,
-                    progressPadBottom + Math.max(safeArea.bottom, navBars.bottom));
+                    progressPadRight + rightInset,
+                    progressPadBottom + bottomInset);
             return insets;
         });
     }

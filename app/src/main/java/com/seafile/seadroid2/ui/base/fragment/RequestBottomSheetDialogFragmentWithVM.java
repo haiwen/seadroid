@@ -1,11 +1,15 @@
 package com.seafile.seadroid2.ui.base.fragment;
 
 import android.app.Dialog;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -165,6 +169,16 @@ public abstract class RequestBottomSheetDialogFragmentWithVM<VM extends BaseView
         if (bottomSheetDialog != null) {
             bottomSheetBehavior = bottomSheetDialog.getBehavior();
             bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+
+            // On API 28/29, WindowInsetsCompat derives IME height from content/visible insets,
+            // which SOFT_INPUT_ADJUST_NOTHING suppresses. Switch to ADJUST_RESIZE below API 30
+            // so input dialogs reliably avoid the soft keyboard.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                Window window = bottomSheetDialog.getWindow();
+                if (window != null) {
+                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                }
+            }
         }
     }
 
@@ -175,7 +189,29 @@ public abstract class RequestBottomSheetDialogFragmentWithVM<VM extends BaseView
     }
 
     private void initRootView() {
-        BaseActivity.applyImeBottomInset(rootView, false);
+        BaseActivity.applyImeBottomInset(rootView, false, this::shouldApplyManualImeInset);
+    }
+
+    private boolean shouldApplyManualImeInset() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return true;
+        }
+        Dialog dialog = getDialog();
+        if (!(dialog instanceof BottomSheetDialog)) {
+            return false;
+        }
+        // BottomSheetDialog.onAttachedToWindow() sets container.fitsSystemWindows(!drawEdgeToEdge)
+        // and WindowCompat.setDecorFitsSystemWindows(window, !drawEdgeToEdge). When the container
+        // fits system windows under ADJUST_RESIZE, the framework already shrinks the dialog above
+        // the IME, so adding manual bottomMargin would double-offset the sheet.
+        View container = dialog.findViewById(com.google.android.material.R.id.container);
+        if (container != null) {
+            return !container.getFitsSystemWindows();
+        }
+        Window window = dialog.getWindow();
+        return ((BottomSheetDialog) dialog).getEdgeToEdgeEnabled()
+                && window != null
+                && Color.alpha(window.getNavigationBarColor()) < 255;
     }
 
     protected void initView(LinearLayout containerView) {

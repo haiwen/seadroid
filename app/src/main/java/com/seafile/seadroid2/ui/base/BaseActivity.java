@@ -22,6 +22,7 @@ import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.framework.util.SLogs;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * A base activity that handles common functionality in the app. This includes Action Bar tweaks.
@@ -196,15 +197,25 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
+    public static void applyImeBottomInset(@NonNull View target, boolean useHeightInsteadOfMargin) {
+        applyImeBottomInset(target, useHeightInsteadOfMargin, null);
+    }
+
     /**
      * Applies keyboard (IME) bottom inset relative to the system bar inset already handled by the
      * root container. Supports both API 28-29 (via OnApplyWindowInsetsListener) and API 30+
      * (smooth per-frame animation via WindowInsetsAnimationCompat plus non-animated fallback).
      *
-     * @param target                The view whose bottom margin or height tracks IME height.
+     * @param target                   The view whose bottom margin or height tracks IME height.
      * @param useHeightInsteadOfMargin If true, sets layoutParams.height; otherwise sets bottomMargin.
+     * @param shouldApply              Optional predicate evaluated on each insets update; when it
+     *                                 returns false (e.g. a dialog already resized by the framework),
+     *                                 the target resets to its initial size/margin without adding IME offset.
      */
-    public static void applyImeBottomInset(@NonNull View target, boolean useHeightInsteadOfMargin) {
+    public static void applyImeBottomInset(
+            @NonNull View target,
+            boolean useHeightInsteadOfMargin,
+            @Nullable BooleanSupplier shouldApply) {
         final ViewGroup.LayoutParams initialParams = target.getLayoutParams();
         final int initialSize = useHeightInsteadOfMargin
                 ? (initialParams != null ? Math.max(0, initialParams.height) : 0)
@@ -213,7 +224,8 @@ public class BaseActivity extends AppCompatActivity {
 
         final boolean[] isAnimating = {false};
 
-        final java.util.function.IntConsumer applyOffset = imeOffset -> {
+        final java.util.function.IntConsumer applyOffset = rawImeOffset -> {
+            int imeOffset = (shouldApply == null || shouldApply.getAsBoolean()) ? rawImeOffset : 0;
             ViewGroup.LayoutParams lp = target.getLayoutParams();
             if (lp == null) {
                 return;
