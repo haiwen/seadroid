@@ -2,7 +2,7 @@
 
 buildscript {
     ext {
-        kotlin_version = '2.0.0'
+        kotlin_version = '2.2.10'
     }
     repositories {
 
@@ -16,7 +16,7 @@ buildscript {
 //        maven { url "https://maven.aliyun.com/repository/public" }  //do not use, because F-Droid.
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.13.0'
+        classpath 'com.android.tools.build:gradle:9.5.3'
 
         classpath 'com.google.gms:google-services:4.4.2'
         classpath 'com.google.firebase:firebase-crashlytics-gradle:3.0.3'
