@@ -108,6 +108,20 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
         load();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (path != null) {
+            loadTextContent();
+        }
+    }
+
+    private void loadTextContent() {
+        if (binding != null && binding.webView != null) {
+            binding.webView.loadUrl(PREVIEW_URL);
+        }
+    }
+
     private void initWebView() {
         WebSettings webSettings = getWebSettings();
 
@@ -147,8 +161,6 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
                 }
             }
         });
-
-        binding.webView.loadUrl(PREVIEW_URL);
     }
 
     @NonNull
@@ -159,6 +171,7 @@ public class TextPreviewerActivity extends BaseActivityWithVM<EditorViewModel> {
         webSettings.setAllowContentAccess(false);
         webSettings.setAllowFileAccessFromFileURLs(false);
         webSettings.setAllowUniversalAccessFromFileURLs(false);
+        webSettings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         webSettings.setDefaultTextEncodingName("UTF-8");
         webSettings.setUseWideViewPort(false);
