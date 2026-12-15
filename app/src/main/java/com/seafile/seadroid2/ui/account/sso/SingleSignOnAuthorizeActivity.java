@@ -5,23 +5,27 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcel;
 import android.text.TextUtils;
 import android.util.Pair;
 import android.view.View;
 import android.view.animation.AnimationUtils;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
+import android.webkit.WebBackForwardList;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.widget.Toolbar;
 import androidx.lifecycle.Observer;
 
@@ -52,11 +56,14 @@ public class SingleSignOnAuthorizeActivity extends BaseActivityWithVM<AccountVie
     public final String TAG = "SingleSignOnAuthorizeActivity";
 
     public static final String SEAHUB_SHIB_COOKIE_NAME = "seahub_auth";
+    private static final String STATE_SERVER_URL = "state_server_url";
+    private static final String STATE_WEBVIEW = "state_webview";
+    private static final String STATE_CURRENT_URL = "state_current_url";
+    private static final int MAX_WEBVIEW_STATE_BYTES = 256 * 1024;
 
     public String serverUrl;
     private SingleSignOnAuthorizeLayoutBinding binding;
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -84,37 +91,120 @@ public class SingleSignOnAuthorizeActivity extends BaseActivityWithVM<AccountVie
         //view model
         initViewModel();
 
-        String url = getIntent().getStringExtra(SeafileAuthenticatorActivity.SINGLE_SIGN_ON_SERVER_URL);
-        CookieManager.getInstance().removeAllCookie();
-        openAuthorizePage(url);
+        if (savedInstanceState != null) {
+            serverUrl = savedInstanceState.getString(STATE_SERVER_URL);
+        }
+        if (TextUtils.isEmpty(serverUrl) && getIntent() != null) {
+            serverUrl = getIntent().getStringExtra(SeafileAuthenticatorActivity.SINGLE_SIGN_ON_SERVER_URL);
+        }
+
+        if (savedInstanceState != null) {
+            // Preserve SSO session cookies and restore WebView navigation state on recreation
+            // (e.g. uiMode change or background process death while switching to a 2FA app).
+            Bundle webViewState = savedInstanceState.getBundle(STATE_WEBVIEW);
+            WebBackForwardList restored = webViewState != null
+                    ? binding.webview.restoreState(webViewState) : null;
+            if (restored != null) {
+                binding.singleSignOnLoadingLl.setVisibility(View.GONE);
+                binding.webview.setVisibility(View.VISIBLE);
+            } else {
+                String savedUrl = savedInstanceState.getString(STATE_CURRENT_URL);
+                if (isRestorableWebUrl(savedUrl)) {
+                    binding.webview.loadUrl(savedUrl);
+                    showPageLoading(true);
+                } else {
+                    openAuthorizePage(serverUrl);
+                }
+            }
+        } else {
+            CookieManager cookieManager = CookieManager.getInstance();
+            cookieManager.removeAllCookies(ignored -> {
+                if (isFinishing() || isDestroyed() || binding == null) {
+                    return;
+                }
+                openAuthorizePage(serverUrl);
+            });
+            cookieManager.flush();
+        }
     }
 
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_SERVER_URL, serverUrl);
+        if (binding != null) {
+            String currentUrl = binding.webview.getUrl();
+            if (isRestorableWebUrl(currentUrl)) {
+                outState.putString(STATE_CURRENT_URL, currentUrl);
+            }
+            Bundle webViewState = new Bundle();
+            binding.webview.saveState(webViewState);
+            if (measureBundleSize(webViewState) <= MAX_WEBVIEW_STATE_BYTES) {
+                outState.putBundle(STATE_WEBVIEW, webViewState);
+            } else {
+                SLogs.w(TAG, "WebView state exceeds " + MAX_WEBVIEW_STATE_BYTES
+                        + " bytes; falling back to URL restore");
+            }
+        }
+    }
+
+    private static int measureBundleSize(Bundle bundle) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            parcel.writeBundle(bundle);
+            return parcel.dataSize();
+        } finally {
+            parcel.recycle();
+        }
+    }
+
+    private static boolean isRestorableWebUrl(String url) {
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        String scheme = Uri.parse(url).getScheme();
+        return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (binding != null) {
+            binding.webview.stopLoading();
+            binding.webview.setWebViewClient(null);
+            binding.webview.destroy();
+            binding = null;
+        }
+        super.onDestroy();
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     private void initWebView() {
+        WebView webView = binding.webview;
+        WebSettings webSettings = webView.getSettings();
 
-        //web settings
-        WebSettings webSettings = binding.webview.getSettings();
-        webSettings.setDomStorageEnabled(true);
-        webSettings.setDatabaseEnabled(true);
-        webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        webSettings.setLoadWithOverviewMode(true);
-        webSettings.setUseWideViewPort(true);
-        webSettings.setBlockNetworkImage(false);
+        // JavaScript and DOM storage are required by external SSO/IdP login pages.
         webSettings.setJavaScriptEnabled(true);
+        webSettings.setDomStorageEnabled(true);
+        webSettings.setJavaScriptCanOpenWindowsAutomatically(false);
+        webSettings.setSupportMultipleWindows(false);
 
-        webSettings.setAllowContentAccess(true);
-        webSettings.setAllowFileAccess(false);
-        webSettings.setAllowFileAccessFromFileURLs(false);
-        webSettings.setAllowUniversalAccessFromFileURLs(false);
-        webSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+        // Viewport and zoom
+        webSettings.setUseWideViewPort(true);
+        webSettings.setLoadWithOverviewMode(true);
         webSettings.setSupportZoom(false);
-        webSettings.setSupportMultipleWindows(false);// Not yet supported
-        webSettings.setBuiltInZoomControls(false);
-        webSettings.setDisplayZoomControls(false);
-        webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        webSettings.setDefaultTextEncodingName("UTF-8");
 
-        CustomWebviewClient client = new CustomWebviewClient();
-        binding.webview.setWebViewClient(client);
+        // Restrict local file and content URI access; keep passive mixed-content compatibility
+        // for self-hosted IdP branding assets while blocking active mixed-content scripts.
+        webSettings.setAllowFileAccess(false);
+        webSettings.setAllowContentAccess(false);
+        webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+        // Enable cookies before loading so cross-domain IdP redirects retain session state.
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+        webView.setWebViewClient(new CustomWebviewClient());
     }
 
     private void openAuthorizePage(String url) {
@@ -212,6 +302,9 @@ public class SingleSignOnAuthorizeActivity extends BaseActivityWithVM<AccountVie
     }
 
     private void showPageLoading(boolean pageLoading) {
+        if (isFinishing() || isDestroyed() || binding == null) {
+            return;
+        }
 
         if (!pageLoading) {
             binding.singleSignOnLoadingLl.startAnimation(AnimationUtils.loadAnimation(
