@@ -7,5 +7,6 @@ public enum FileReturnActionEnum {
     SHARE,
     DOWNLOAD_VIDEO,
     OPEN_TEXT_MIME,
-    SAVE_AS;
+    SAVE_AS,
+    OPEN_PDF;
 }

@@ -864,6 +864,9 @@
     <string name="tip_stop_transfer_when_switch_or_logout">Files are transferring, do you still want to switch/exit?</string>
     <string name="tip_leave_share">Do you want to leave share?</string>
 
-
+    <!-- PDF preview -->
+    <string name="pdf_load_failed">Failed to load PDF</string>
+    <string name="pdf_password_protected">Password-protected PDF files are not supported in built-in preview</string>
+    <string name="pdf_file_unavailable">Unable to open PDF file</string>
 
 </resources>

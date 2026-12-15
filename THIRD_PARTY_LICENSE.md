@@ -42,3 +42,12 @@ The third party software included and used by this project is:
    Placed at libs/library-1.2.2.jar.  
    The jar file must be included in the Seafile APK.  
    see https://github.com/chrisbanes/PhotoView
+
+
+ * AndroidPdfViewer (`io.github.oothp:android-pdf-viewer`, fork of `barteksc/AndroidPdfViewer`).
+   Licensed under Apache License, Version 2.0.
+   See https://github.com/oothp/AndroidPdfViewer
+
+ * PdfiumAndroid (`io.github.oothp:pdfium-android`, fork of `barteksc/PdfiumAndroid`).
+   Licensed under Apache License, Version 2.0.
+   See https://github.com/oothp/PdfiumAndroid
