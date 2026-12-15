@@ -168,6 +168,7 @@
             android:name=".ui.file_profile.FileProfileEditorActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.previewer.pdf.PdfPreviewActivity" />
 
         <provider
             android:name=".provider.SeafileProvider"
