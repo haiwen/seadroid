@@ -88,7 +88,9 @@
 
         <activity android:name=".ui.account.sso.SingleSignOnActivity" />
 
-        <activity android:name=".ui.account.sso.SingleSignOnAuthorizeActivity" />
+        <activity
+            android:name=".ui.account.sso.SingleSignOnAuthorizeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 
         <activity
             android:name=".ui.main.MainActivity"
