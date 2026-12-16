@@ -2,6 +2,12 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/search_folder"
+        android:icon="@drawable/baseline_search_24"
+        android:title="@string/folder_search_menu"
+        app:iconTint="@color/primary_icon_tint_color"
+        app:showAsAction="always" />
+    <item
         android:id="@+id/create_new_folder"
         android:icon="@drawable/baseline_new_folder_24"
         android:title="@string/create_new_dir"

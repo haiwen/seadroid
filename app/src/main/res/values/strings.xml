@@ -866,4 +866,10 @@
 
 
 
+    <string name="folder_search_menu">Search folder</string>
+    <string name="folder_search_hint">Folder name</string>
+    <string name="folder_search_all">Search folders in all libraries</string>
+    <string name="folder_search_in">Search folders in %1$s</string>
+    <string name="folder_search_results">"%1$s": %2$d folders</string>
+    <string name="folder_search_too_many">(first %1$d, refine)</string>
 </resources>
