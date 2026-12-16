@@ -100,9 +100,26 @@ public class OpSelectorActivity extends BaseActivityWithVM<OpSelectorViewModel> 
     }
 
     @Override
+    public boolean onPrepareOptionsMenu(Menu menu) {
+        MenuItem search = menu.findItem(R.id.search_folder);
+        if (search != null && binding != null && !fragments.isEmpty()) {
+            int index = binding.pager.getCurrentItem();
+            search.setVisible(index < fragments.size() && fragments.get(index) instanceof VersatileRepoSelectorFragment);
+        }
+        return super.onPrepareOptionsMenu(menu);
+    }
+
+    @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
         if (item.getItemId() == R.id.create_new_folder) {
             showNewDirDialog();
+            return true;
+        }
+        if (item.getItemId() == R.id.search_folder) {
+            int index = binding.pager.getCurrentItem();
+            if (fragments.get(index) instanceof VersatileRepoSelectorFragment vrsf) {
+                vrsf.showFolderSearch();
+            }
             return true;
         }
         return super.onOptionsItemSelected(item);
