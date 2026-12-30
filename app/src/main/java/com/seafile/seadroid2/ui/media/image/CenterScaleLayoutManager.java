@@ -9,21 +9,22 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.LinearSmoothScroller;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.blankj.utilcode.util.ScreenUtils;
-import com.blankj.utilcode.util.SizeUtils;
+import com.seafile.seadroid2.R;
 
 public class CenterScaleLayoutManager extends LinearLayoutManager {
 
     private static final float DEFAULT_MAX_SCALE = 1.2f;
-    private float maxScale = DEFAULT_MAX_SCALE;
+    private final int itemWidth;
 
     private OnCenterItemChangedListener centerItemChangedListener;
-    private int lastCenterPosition = RecyclerView.NO_POSITION;
-    private Context context;
+    private final Selection selection = new Selection();
+    private int pendingCenter = RecyclerView.NO_POSITION;
+    private final Context context;
 
     public CenterScaleLayoutManager(Context context) {
         super(context, HORIZONTAL, false);
         this.context = context;
+        itemWidth = context.getResources().getDimensionPixelSize(R.dimen.carousel_item_width);
     }
 
     private RecyclerView recyclerView;
@@ -36,6 +37,7 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
 
     @Override
     public void onDetachedFromWindow(RecyclerView view, RecyclerView.Recycler recycler) {
+        cancelPendingScroll();
         super.onDetachedFromWindow(view, recycler);
         recyclerView = null;
     }
@@ -50,6 +52,11 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
 
     @Override
     public void onLayoutChildren(@NonNull RecyclerView.Recycler recycler, @NonNull RecyclerView.State state) {
+        if (!state.isPreLayout() && pendingCenter != RecyclerView.NO_POSITION && pendingCenter < state.getItemCount()) {
+            int space = getWidth() - getPaddingLeft() - getPaddingRight();
+            scrollToPositionWithOffset(pendingCenter, (space - itemWidth) / 2);
+            pendingCenter = RecyclerView.NO_POSITION;
+        }
         super.onLayoutChildren(recycler, state);
         scaleChildren();
     }
@@ -57,14 +64,41 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
     @Override
     public void onScrollStateChanged(int state) {
         super.onScrollStateChanged(state);
-        if (state == RecyclerView.SCROLL_STATE_IDLE) {
-            // When scrolling stops, trigger the callback if the center position has changed
-            if (centerItemChangedListener != null && currentCenterPosition != RecyclerView.NO_POSITION
-                    && currentCenterPosition != lastCenterPosition) {
-                centerItemChangedListener.onCenterItemChanged(currentCenterPosition);
-                lastCenterPosition = currentCenterPosition;
-            }
+        if (state == RecyclerView.SCROLL_STATE_DRAGGING) {
+            cancelPendingScroll();
         }
+        if (selection.finishedDrag(state) && centerItemChangedListener != null
+                && currentCenterPosition != RecyclerView.NO_POSITION) {
+            centerItemChangedListener.onCenterItemChanged(currentCenterPosition);
+        }
+    }
+
+    // Layout, snapping and pager-driven scrolling must never select a different photo.
+    static final class Selection {
+        private boolean dragging;
+
+        boolean finishedDrag(int state) {
+            if (state == RecyclerView.SCROLL_STATE_DRAGGING) {
+                dragging = true;
+            } else if (state == RecyclerView.SCROLL_STATE_IDLE && dragging) {
+                dragging = false;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    // Horizontal padding centers the first and last items without placeholder rows.
+    void resizeStrip(View strip, int page) {
+        int edge = Math.max(0, (strip.getWidth() - itemWidth) / 2);
+        strip.setPadding(edge, strip.getPaddingTop(), edge, strip.getPaddingBottom());
+        centerOnNextLayout(page);
+    }
+
+    void centerOnNextLayout(int position) {
+        cancelPendingScroll();
+        pendingCenter = position;
+        requestLayout();
     }
 
     @Override
@@ -74,118 +108,63 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
         return scrolled;
     }
 
-    private final float MIN_SCALE = 1.0f;
-    private final float MIN_ALPHA = 0.8f;
-    private final float maxDistance = SizeUtils.dp2px(12);//half of the item width
     private int currentCenterPosition = RecyclerView.NO_POSITION;
 
     private void scaleChildren() {
-        // gets the range of visible items
-        int firstVisible = findFirstVisibleItemPosition();
-        int lastVisible = findLastVisibleItemPosition();
-
-        if (firstVisible == RecyclerView.NO_POSITION || lastVisible == RecyclerView.NO_POSITION)
-            return;
-
-        // calculate the center point of the recyclerview
-        int recyclerCenterX = (getWidth() - getPaddingStart() - getPaddingEnd()) / 2 + getPaddingStart();
-
-
-        // Record the location of the most recent item (for callbacks)
-        View closestChild = null;
-        int minDistance = Integer.MAX_VALUE;
-        int closestPosition = RecyclerView.NO_POSITION;
-
-        // iterate through all visible items and scale them based on their distance from the center
-        for (int i = firstVisible; i <= lastVisible; i++) {
-            View child = findViewByPosition(i);
-            if (child == null) continue;
-
-            // calculate the center point of the item
-            int childCenterX = (child.getLeft() + child.getRight()) / 2;
-
-            // Calculate the distance from the center of the item to the center of the RecyclerView
-            float distanceFromCenter = Math.abs(childCenterX - recyclerCenterX);
-
-            // The scale value is calculated based on the distance
-            float scale = maxScale - (distanceFromCenter / maxDistance) * (maxScale - MIN_SCALE);
-            scale = Math.max(MIN_SCALE, scale); // Make sure it's not less than the minimum zoom ratio
-
-//            // calculate transparency
-//            float alpha = 1.0f - (distanceFromCenter / maxDistance) * (1.0f - MIN_ALPHA);
-//            alpha = Math.max(MIN_ALPHA, alpha);
-//            child.setAlpha(alpha);
-
-            if (Math.abs(child.getScaleX() - scale) > 0.01f) {
+        int center = (getWidth() + getPaddingLeft() - getPaddingRight()) / 2;
+        int closest = Integer.MAX_VALUE;
+        currentCenterPosition = RecyclerView.NO_POSITION;
+        float radius = itemWidth * DEFAULT_MAX_SCALE / 2f;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child == null) {
+                continue;
+            }
+            int distance = Math.abs((child.getLeft() + child.getRight()) / 2 - center);
+            float scale = 1f + (DEFAULT_MAX_SCALE - 1f) * Math.max(0f, 1f - distance / radius);
+            if (child.getScaleX() != scale) {
                 child.setScaleX(scale);
                 child.setScaleY(scale);
             }
-
-            // Record the closest item (used for callback)
-            if (distanceFromCenter < minDistance) {
-                minDistance = (int) distanceFromCenter;
-                closestChild = child;
-                closestPosition = i;
-            }
-        }
-
-        // Update the current center position, but do not trigger the callback
-        if (closestChild != null) {
-            currentCenterPosition = closestPosition;
-        }
-//        // Update the position of the center item (used for callback)
-//        if (closestChild != null && centerItemChangedListener != null && closestPosition != lastCenterPosition) {
-//            centerItemChangedListener.onCenterItemChanged(closestPosition);
-//            lastCenterPosition = closestPosition;
-//        }
-    }
-
-    /**
-     * see CenterSnapHelper
-     */
-    @Deprecated
-    private void smoothCenterChild() {
-        if (getChildCount() == 0) return;
-
-        int recyclerCenterX = (getWidth() - getPaddingStart() - getPaddingEnd()) / 2 + getPaddingStart();
-        View closestChild = null;
-        int minDistance = Integer.MAX_VALUE;
-
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            int childCenterX = (child.getLeft() + child.getRight()) / 2;
-            int distance = Math.abs(childCenterX - recyclerCenterX);
-
-            if (distance < minDistance) {
-                minDistance = distance;
-                closestChild = child;
-            }
-        }
-
-        if (closestChild != null) {
-            int position = getPosition(closestChild);
-            smoothScrollToPositionInternal(position);
-
-            if (centerItemChangedListener != null && position != lastCenterPosition) {
-                centerItemChangedListener.onCenterItemChanged(position);
-                lastCenterPosition = position;
+            if (distance < closest && getPosition(child) != RecyclerView.NO_POSITION) {
+                closest = distance;
+                currentCenterPosition = getPosition(child);
             }
         }
     }
 
-    private void smoothScrollToPositionInternal(int position) {
-        if (position == RecyclerView.NO_POSITION) return;
+    private int scrollTarget = RecyclerView.NO_POSITION;
+    private final Runnable centerTarget = () -> {
+        int position = scrollTarget;
+        scrollTarget = RecyclerView.NO_POSITION;
+        if (recyclerView == null || position < 0 || position >= getItemCount()) {
+            return;
+        }
+        if (findViewByPosition(position) == null) {
+            centerOnNextLayout(position);
+            return;
+        }
+        CenterSmoothScroller scroller = new CenterSmoothScroller(this);
+        scroller.setTargetPosition(position);
+        startSmoothScroll(scroller);
+    };
 
-        CenterSmoothScroller smoothScroller = new CenterSmoothScroller(this);
-        smoothScroller.setTargetPosition(position);
-        startSmoothScroll(smoothScroller);
+    private void cancelPendingScroll() {
+        if (recyclerView != null && scrollTarget != RecyclerView.NO_POSITION) {
+            recyclerView.removeCallbacks(centerTarget);
+        }
+        scrollTarget = RecyclerView.NO_POSITION;
     }
 
     public void scrollToPositionWithCenter(int position) {
-        if (position == RecyclerView.NO_POSITION) return;
-
-        if (recyclerView != null) {
-            recyclerView.post(() -> smoothScrollToPositionInternal(position));
+        if (recyclerView == null || position == RecyclerView.NO_POSITION) {
+            return;
+        }
+        // A fast swipe may publish several selections before the next layout.
+        boolean post = scrollTarget == RecyclerView.NO_POSITION;
+        scrollTarget = position;
+        if (post) {
+            recyclerView.post(centerTarget);
         }
     }
 

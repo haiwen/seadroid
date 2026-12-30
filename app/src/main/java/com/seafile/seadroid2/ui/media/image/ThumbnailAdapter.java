@@ -16,145 +16,98 @@
 
 package com.seafile.seadroid2.ui.media.image;
 
-import android.content.Context;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.recyclerview.widget.DiffUtil;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.blankj.utilcode.util.EncryptUtils;
-import com.blankj.utilcode.util.ScreenUtils;
-import com.blankj.utilcode.util.TimeUtils;
-import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.RequestManager;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.signature.ObjectKey;
-import com.seafile.seadroid2.framework.glide.GlideApp;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.databinding.ItemThumbnailItemVerticalBinding;
-import com.seafile.seadroid2.enums.ItemPositionEnum;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
-import com.seafile.seadroid2.framework.util.ThumbnailUtils;
-import com.seafile.seadroid2.framework.util.Utils;
-import com.seafile.seadroid2.ui.base.adapter.BaseAdapter;
-import com.seafile.seadroid2.ui.base.viewholder.BaseViewHolder;
 
-import org.apache.commons.lang3.StringUtils;
+import java.util.function.Function;
+import java.util.function.IntConsumer;
 
-import java.util.List;
+final class ThumbnailAdapter extends RecyclerView.Adapter<ThumbnailAdapter.Holder> {
+    private final PhotoPagerAdapter.Pages<DirentModel> pages;
+    private final Function<DirentModel, String> thumbnailUrl;
+    private final IntConsumer onClick;
+    private final RequestManager requests;
+    private final RequestOptions options = new RequestOptions()
+            .placeholder(R.drawable.shape_solid_grey100_radius_4)
+            .error(R.drawable.icon_format_pic);
 
-public class ThumbnailAdapter extends BaseAdapter<DirentModel, ThumbnailAdapter.ThumbnailItemViewHolder> {
-    private final int itemWidth;
-    private final int offsetWidth;
-    private final String serverUrl;
-
-    public ThumbnailAdapter(Context context, String serverUrl) {
-        this.serverUrl = serverUrl;
-        this.itemWidth = context.getResources().getDimensionPixelSize(R.dimen.carousel_item_width);
-        this.offsetWidth = ScreenUtils.getScreenWidth() / 2 - itemWidth / 2;
+    ThumbnailAdapter(PhotoPagerAdapter.Pages<DirentModel> pages, RequestManager requests,
+                     Function<DirentModel, String> thumbnailUrl, IntConsumer onClick) {
+        this.pages = pages;
+        this.requests = requests;
+        this.thumbnailUrl = thumbnailUrl;
+        this.onClick = onClick;
+        setHasStableIds(true);
     }
 
     @Override
-    protected void onBindViewHolder(@NonNull ThumbnailItemViewHolder holder, int i, @Nullable DirentModel direntModel) {
-        bind(holder, i, direntModel);
+    public int getItemCount() {
+        return pages.size();
+    }
+
+    @Override
+    public long getItemId(int position) {
+        return pages.idAt(position);
     }
 
     @NonNull
     @Override
-    protected ThumbnailItemViewHolder onCreateViewHolder(@NonNull Context context, @NonNull ViewGroup viewGroup, int i) {
-        ItemThumbnailItemVerticalBinding binding = ItemThumbnailItemVerticalBinding.inflate(LayoutInflater.from(viewGroup.getContext()), viewGroup, false);
-        return new ThumbnailItemViewHolder(binding);
-    }
-
-    private void bind(ThumbnailItemViewHolder holder, int pos, DirentModel model) {
-
-        if (model.item_position == ItemPositionEnum.START) {
-            holder.itemView.getLayoutParams().width = offsetWidth;
-            holder.itemView.setEnabled(false);
-
-            GlideApp.with(holder.binding.imageView)
-                    .load(R.color.transparent)
-                    .into(holder.binding.imageView);
-            return;
-        }
-
-        if (model.item_position == ItemPositionEnum.END) {
-            holder.itemView.setEnabled(false);
-            holder.itemView.getLayoutParams().width = offsetWidth;
-            GlideApp.with(holder.binding.imageView)
-                    .load(R.color.transparent)
-                    .into(holder.binding.imageView);
-            return;
-        }
-
-        holder.itemView.setEnabled(true);
-        holder.itemView.getLayoutParams().width = itemWidth;
-
-        String thumbnailUrl = ThumbnailUtils.convertThumbnailUrl(serverUrl, model);
-
-        if (TextUtils.isEmpty(thumbnailUrl)) {
-            holder.binding.imageView.setImageResource(R.drawable.shape_solid_grey100_radius_4);
-            return;
-        }
-
-        String thumbKey = EncryptUtils.encryptMD5ToString(thumbnailUrl);
-        GlideApp.with(holder.binding.imageView)
-                .load(thumbnailUrl)
-                .signature(new ObjectKey(thumbKey))
-                .apply(opt)
-                .into(holder.binding.imageView);
-    }
-
-    private final RequestOptions opt = new RequestOptions()
-            .placeholder(R.drawable.shape_solid_grey100_radius_4)
-            .fallback(R.drawable.shape_solid_grey100_radius_4)
-            .error(R.drawable.icon_format_pic)
-            .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC);
-
-    public static class ThumbnailItemViewHolder extends BaseViewHolder {
-        private final ItemThumbnailItemVerticalBinding binding;
-
-        ThumbnailItemViewHolder(ItemThumbnailItemVerticalBinding binding) {
-            super(binding.getRoot());
-            this.binding = binding;
-        }
-    }
-
-    public void notify(List<DirentModel> list) {
-
-        final List<DirentModel> oldList = getItems();
-        final List<DirentModel> newList = list;
-
-        final DiffUtil.DiffResult diffResult = DiffUtil.calculateDiff(new DiffUtil.Callback() {
-            @Override
-            public int getOldListSize() {
-                return getItems().size();
-            }
-
-            @Override
-            public int getNewListSize() {
-                return newList.size();
-            }
-
-            @Override
-            public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
-                DirentModel oldT = getItems().get(newItemPosition);
-                DirentModel newT = newList.get(newItemPosition);
-                return TextUtils.equals(newT.full_path, oldT.full_path);
-            }
-
-            @Override
-            public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
-                DirentModel oldT = getItems().get(newItemPosition);
-                DirentModel newT = newList.get(newItemPosition);
-                return newT.equals(oldT);
+    public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        ItemThumbnailItemVerticalBinding binding = ItemThumbnailItemVerticalBinding.inflate(
+                LayoutInflater.from(parent.getContext()), parent, false);
+        Holder holder = new Holder(binding);
+        holder.itemView.setOnClickListener(v -> {
+            int position = holder.getBindingAdapterPosition();
+            if (position != RecyclerView.NO_POSITION) {
+                onClick.accept(position);
             }
         });
-
-        setItems(newList);
-        diffResult.dispatchUpdatesTo(this);
+        return holder;
     }
 
+    @Override
+    public void onBindViewHolder(@NonNull Holder holder, int position) {
+        String url = thumbnailUrl.apply(pages.get(position));
+        ImageView image = holder.image;
+        if (TextUtils.isEmpty(url)) {
+            requests.clear(image);
+            image.setImageResource(R.drawable.shape_solid_grey100_radius_4);
+            return;
+        }
+
+        // Keep the same signature as the file browser so both reuse the disk cache.
+        requests
+                .load(url)
+                .signature(new ObjectKey(EncryptUtils.encryptMD5ToString(url)))
+                .apply(options)
+                .into(image);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull Holder holder) {
+        requests.clear(holder.image);
+        super.onViewRecycled(holder);
+    }
+
+    static final class Holder extends RecyclerView.ViewHolder {
+        final ImageView image;
+
+        Holder(ItemThumbnailItemVerticalBinding binding) {
+            super(binding.getRoot());
+            image = binding.imageView;
+        }
+    }
 }

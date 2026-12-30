@@ -32,6 +32,8 @@ import android.widget.ImageView;
 import android.widget.ImageView.ScaleType;
 import android.widget.OverScroller;
 
+import androidx.annotation.VisibleForTesting;
+
 /**
  * The component of {@link PhotoView} which does the work allowing for zooming, scaling, panning, etc.
  * It is made public in case you need to subclass something other than AppCompatImageView and still
@@ -43,6 +45,7 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
     private static final float DEFAULT_MID_SCALE = 1.75f;
     private static final float DEFAULT_MIN_SCALE = 1.0f;
     private static final int DEFAULT_ZOOM_DURATION = 200;
+    private static final int ZOOM_TOLERANCE_ULPS = 4;
 
     private static final int HORIZONTAL_EDGE_NONE = -1;
     private static final int HORIZONTAL_EDGE_LEFT = 0;
@@ -219,6 +222,18 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
         }
     };
 
+    @VisibleForTesting
+    public static float nextDoubleTapScale(float scale, float min, float mid, float max) {
+        // Matrix multiplication can leave the final animation frame a few ULPs below its target.
+        if (scale < mid - ZOOM_TOLERANCE_ULPS * Math.ulp(mid)) {
+            return mid;
+        }
+        if (scale < max - ZOOM_TOLERANCE_ULPS * Math.ulp(max)) {
+            return max;
+        }
+        return min;
+    }
+
     public PhotoViewAttacher(ImageView imageView) {
         mImageView = imageView;
         imageView.setOnTouchListener(this);
@@ -289,16 +304,8 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
             @Override
             public boolean onDoubleTap(MotionEvent ev) {
                 try {
-                    float scale = getScale();
-                    float x = ev.getX();
-                    float y = ev.getY();
-                    if (scale < getMediumScale()) {
-                        setScale(getMediumScale(), x, y, true);
-                    } else if (scale >= getMediumScale() && scale < getMaximumScale()) {
-                        setScale(getMaximumScale(), x, y, true);
-                    } else {
-                        setScale(getMinimumScale(), x, y, true);
-                    }
+                    float target = nextDoubleTapScale(getScale(), getMinimumScale(), getMediumScale(), getMaximumScale());
+                    setScale(target, ev.getX(), ev.getY(), true);
                 } catch (ArrayIndexOutOfBoundsException e) {
                     // Can sometimes happen when getX() and getY() is called
                 }

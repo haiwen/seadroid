@@ -22,12 +22,13 @@ import com.seafile.seadroid2.ui.file.FileService;
 import com.seafile.seadroid2.ui.star.StarredService;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import io.reactivex.Completable;
 import io.reactivex.Single;
 import io.reactivex.SingleSource;
 import io.reactivex.functions.BiFunction;
@@ -36,12 +37,73 @@ import io.reactivex.functions.Function;
 import okhttp3.RequestBody;
 
 public class ImagePreviewViewModel extends BaseViewModel {
-    private final MutableLiveData<Boolean> _starredLiveData = new MutableLiveData<>();
-    private final MutableLiveData<Integer> _tapLiveData = new MutableLiveData<>();
-
+    private final MutableLiveData<Boolean> toolbarVisible = new MutableLiveData<>(true);
     private final MutableLiveData<Pair<RepoModel, List<DirentModel>>> _repoAndListLiveData = new MutableLiveData<>();
-    public MutableLiveData<Integer> getTapLiveData() {
-        return _tapLiveData;
+    private final MutableLiveData<StarResult> starredLiveData = new MutableLiveData<>();
+    private final Map<String, Boolean> starredStates = new HashMap<>();
+    private final Set<String> deletedUids = new HashSet<>();
+
+    MutableLiveData<Boolean> getToolbarVisible() {
+        return toolbarVisible;
+    }
+
+    void toggleToolbar() {
+        toolbarVisible.setValue(!Boolean.TRUE.equals(toolbarVisible.getValue()));
+    }
+
+    void markDeleted(String uid) {
+        deletedUids.add(uid);
+    }
+
+    boolean isDeleted(DirentModel image) {
+        return deletedUids.contains(image.uid);
+    }
+
+    private static String starKey(String repoId, String path) {
+        return repoId + ":" + path;
+    }
+
+    void recordStarred(String repoId, String path, boolean starred) {
+        if (repoId == null || path == null) {
+            return;
+        }
+        starredStates.put(starKey(repoId, path), starred);
+    }
+
+    void applyStarredStates(List<DirentModel> images) {
+        if (starredStates.isEmpty()) {
+            return;
+        }
+        for (DirentModel image : images) {
+            if (image.repo_id == null || image.full_path == null) {
+                continue;
+            }
+            Boolean starred = starredStates.get(starKey(image.repo_id, image.full_path));
+            if (starred != null) {
+                image.starred = starred;
+            }
+        }
+    }
+
+    static final class StarResult {
+        final String repoId;
+        final String path;
+        final boolean starred;
+
+        StarResult(String repoId, String path, boolean starred) {
+            this.repoId = repoId;
+            this.path = path;
+            this.starred = starred;
+        }
+
+        void applyTo(List<DirentModel> images) {
+            for (DirentModel image : images) {
+                if (repoId.equals(image.repo_id) && path.equals(image.full_path)) {
+                    image.starred = starred;
+                    return;
+                }
+            }
+        }
     }
 
     private final MutableLiveData<DetailLayoutShowModel> _scrolling = new MutableLiveData<>();
@@ -54,8 +116,8 @@ public class ImagePreviewViewModel extends BaseViewModel {
         return _repoAndListLiveData;
     }
 
-    public MutableLiveData<Boolean> getStarredLiveData() {
-        return _starredLiveData;
+    MutableLiveData<StarResult> getStarredLiveData() {
+        return starredLiveData;
     }
 
     public void load(String repoId, String repoName, String parentPath, String name, boolean isLoadOtherImagesInSameDirectory) {
@@ -122,24 +184,10 @@ public class ImagePreviewViewModel extends BaseViewModel {
                         direntModel.related_account = pair.first.related_account;
 
                         List<DirentModel> dirents = CollectionUtils.newArrayList(direntModel);
-                        return Single.just(new Pair<>(pair.first, dirents));
-                    }
-                });
-            }
-        }).flatMap(new Function<Pair<RepoModel, List<DirentModel>>, SingleSource<? extends Pair<RepoModel, List<DirentModel>>>>() {
-            @Override
-            public SingleSource<? extends Pair<RepoModel, List<DirentModel>>> apply(Pair<RepoModel, List<DirentModel>> pair1) throws Exception {
-                if (CollectionUtils.isEmpty(pair1.second)) {
-                    return Single.just(pair1);
-                }
-
-                //insert into db
-                Completable completable = AppDatabase.getInstance().direntDao().insertAll(pair1.second);
-                Single<Integer> f = completable.toSingleDefault(0);
-                return f.flatMap(new Function<Integer, SingleSource<Pair<RepoModel, List<DirentModel>>>>() {
-                    @Override
-                    public SingleSource<Pair<RepoModel, List<DirentModel>>> apply(Integer integer) throws Exception {
-                        return Single.just(pair1);
+                        // Only the server fallback is missing from Room. Rewriting a cached
+                        // directory on every preview would replace every image row.
+                        return AppDatabase.getInstance().direntDao().insertAll(dirents)
+                                .andThen(Single.just(new Pair<>(pair.first, dirents)));
                     }
                 });
             }
@@ -180,7 +228,8 @@ public class ImagePreviewViewModel extends BaseViewModel {
             public void accept(Dirent2Model resultModel) throws Exception {
                 getRefreshLiveData().setValue(false);
 
-                getStarredLiveData().setValue(true);
+                recordStarred(repoId, path, true);
+                starredLiveData.setValue(new StarResult(repoId, path, true));
             }
         }, new Consumer<Throwable>() {
             @Override
@@ -205,7 +254,8 @@ public class ImagePreviewViewModel extends BaseViewModel {
             public void accept(ResultModel resultModel) throws Exception {
                 getRefreshLiveData().setValue(false);
 
-                getStarredLiveData().setValue(false);
+                recordStarred(repoId, path, false);
+                starredLiveData.setValue(new StarResult(repoId, path, false));
             }
         }, new Consumer<Throwable>() {
             @Override

@@ -1,22 +1,20 @@
 package com.seafile.seadroid2.ui.media.image;
 
-import android.net.Uri;
 import android.text.TextUtils;
 import android.webkit.MimeTypeMap;
 
+import androidx.annotation.Nullable;
 import androidx.exifinterface.media.ExifInterface;
 import androidx.lifecycle.MutableLiveData;
 
-import com.blankj.utilcode.util.CollectionUtils;
 import com.blankj.utilcode.util.FileUtils;
 import com.seafile.seadroid2.SeafException;
-import com.seafile.seadroid2.account.Account;
-import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.datastore.DataManager;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
+import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.sdoc.FileProfileConfigModel;
 import com.seafile.seadroid2.framework.motionphoto.MotionPhotoDescriptor;
@@ -26,31 +24,16 @@ import com.seafile.seadroid2.framework.util.Objs;
 import com.seafile.seadroid2.framework.util.SLogs;
 import com.seafile.seadroid2.framework.util.Utils;
 import com.seafile.seadroid2.jni.HeicNative;
-import com.seafile.seadroid2.listener.FileTransferProgressListener;
 import com.seafile.seadroid2.ui.file.FileService;
 
-import org.apache.commons.lang3.StringUtils;
-
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 import io.reactivex.Single;
-import io.reactivex.SingleEmitter;
-import io.reactivex.SingleOnSubscribe;
-import io.reactivex.SingleSource;
-import io.reactivex.functions.BiFunction;
-import io.reactivex.functions.Consumer;
-import io.reactivex.functions.Function;
+import io.reactivex.schedulers.Schedulers;
 import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -60,7 +43,7 @@ public class PhotoViewModel extends BaseViewModel {
 
     private final MutableLiveData<String> _downloadedUrlLiveData = new MutableLiveData<>();
     private final MutableLiveData<SeafException> _fileDetailExceptionLiveData = new MutableLiveData<>();
-    private final MutableLiveData<DirentModel> _checkLocalLiveData = new MutableLiveData<>();
+    private boolean loadingPhoto;
 
 
     public MutableLiveData<String> getDownloadedPathLiveData() {
@@ -71,44 +54,93 @@ public class PhotoViewModel extends BaseViewModel {
         return _fileDetailExceptionLiveData;
     }
 
-    public MutableLiveData<DirentModel> getCheckLocalLiveData() {
-        return _checkLocalLiveData;
-    }
-
-
     private final MutableLiveData<MotionPhotoParseResult> _motionPhotoParseLiveData = new MutableLiveData<>();
-    private final MutableLiveData<MotionPhotoVideoResult> _motionPhotoVideoLiveData = new MutableLiveData<>();
-    private final Map<String, MotionPhotoParseResult> motionPhotoParseCache =
-            new LinkedHashMap<String, MotionPhotoParseResult>(8, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Entry<String, MotionPhotoParseResult> eldest) {
-                    return size() > 8;
-                }
-            };
+    private final MutableLiveData<MotionPhotoRequest> motionPhotoVideo = new MutableLiveData<>();
+    private MotionPhotoRequest pendingVideo;
+    private MotionPhotoClip cachedClip;
     private String motionPhotoParsePath;
 
     public MutableLiveData<MotionPhotoParseResult> getMotionPhotoParseLiveData() {
         return _motionPhotoParseLiveData;
     }
 
-    public MutableLiveData<MotionPhotoVideoResult> getMotionPhotoVideoLiveData() {
-        return _motionPhotoVideoLiveData;
+    MutableLiveData<MotionPhotoRequest> getMotionPhotoVideoLiveData() {
+        return motionPhotoVideo;
     }
 
-    public void extractMotionPhotoVideo(File imageFile, int type) {
-        if (imageFile == null || !imageFile.exists() || HeicNative.isNativeUnavailable()) {
-            _motionPhotoVideoLiveData.setValue(new MotionPhotoVideoResult(null, null));
+    void extractMotionPhotoVideo(File imageFile, int type) {
+        if (pendingVideo != null) {
             return;
         }
+        MotionPhotoRequest request = new MotionPhotoRequest(imageFile.getAbsolutePath());
+        pendingVideo = request;
+        MotionPhotoClip previous = cachedClip;
+        Single<MotionPhotoRequest> extraction = Single.fromCallable(() -> {
+            if (request.isCancelled()) {
+                return request;
+            }
+            if (previous != null && previous.matches(imageFile, type)) {
+                request.markReused();
+            } else if (imageFile.isFile() && !HeicNative.isNativeUnavailable()) {
+                long size = imageFile.length();
+                long modified = imageFile.lastModified();
+                File video = extractMotionPhotoToFile(imageFile, type);
+                if (video != null) {
+                    request.complete(new MotionPhotoClip(imageFile, type, size, modified, video));
+                }
+            }
+            return request;
+        });
+        addSingleDisposable(extraction, this::publishVideo, throwable -> {
+            SLogs.e(PhotoFragment.TAG, "extractMotionPhotoVideo", throwable.getMessage());
+            publishVideo(request);
+        });
+    }
 
-        final String imagePath = imageFile.getAbsolutePath();
-        Single<File> extraction = Single.fromCallable(() -> extractMotionPhotoToFile(imageFile, type));
-        addSingleDisposable(extraction, videoFile ->
-                        _motionPhotoVideoLiveData.setValue(new MotionPhotoVideoResult(imagePath, videoFile)),
-                throwable -> {
-                    SLogs.e(PhotoFragment.TAG, "extractMotionPhotoVideo", throwable.getMessage());
-                    _motionPhotoVideoLiveData.setValue(new MotionPhotoVideoResult(imagePath, null));
-                });
+    private void publishVideo(MotionPhotoRequest request) {
+        if (request == pendingVideo) {
+            motionPhotoVideo.setValue(request);
+        }
+    }
+
+    // The player borrows the file only while the page is resumed. A replay
+    // never transfers ownership of the cached file to a cancellable request.
+    @Nullable
+    File videoForPlayback(MotionPhotoRequest request) {
+        if (request != pendingVideo) {
+            return null;
+        }
+        if (!request.isReused()) {
+            discardClip();
+            cachedClip = request.takeVideo();
+        }
+        return cachedClip == null ? null : cachedClip.video;
+    }
+
+    void releaseMotionPhotoVideo() {
+        cancelMotionPhotoVideo();
+        discardClip();
+    }
+
+    private void discardClip() {
+        if (cachedClip != null) {
+            Schedulers.io().scheduleDirect(cachedClip::discard);
+            cachedClip = null;
+        }
+    }
+
+    void cancelMotionPhotoVideo() {
+        if (pendingVideo != null) {
+            pendingVideo.cancel();
+            pendingVideo = null;
+            motionPhotoVideo.setValue(null);
+        }
+    }
+
+    @Override
+    protected void onCleared() {
+        releaseMotionPhotoVideo();
+        super.onCleared();
     }
 
     private File extractMotionPhotoToFile(File imageFile, int type) {
@@ -129,41 +161,35 @@ public class PhotoViewModel extends BaseViewModel {
         }
     }
 
-    public void parseMotionPhoto(String localPath) {
-        if (TextUtils.isEmpty(localPath)) {
+    void parseMotionPhoto(String localPath) {
+        if (!Utils.isJpeg(localPath) && !Utils.isHeic(localPath)) {
             return;
         }
-
-        MotionPhotoParseResult cachedResult = motionPhotoParseCache.get(localPath);
-        if (cachedResult != null) {
-            _motionPhotoParseLiveData.setValue(cachedResult);
+        // A page represents one image. LiveData retains the only result it needs.
+        MotionPhotoParseResult result = _motionPhotoParseLiveData.getValue();
+        if (result != null && localPath.equals(result.localPath)) {
+            _motionPhotoParseLiveData.setValue(result);
             return;
         }
-
-        if (TextUtils.equals(motionPhotoParsePath, localPath)) {
+        if (localPath.equals(motionPhotoParsePath)) {
             return;
         }
-
         motionPhotoParsePath = localPath;
-
-        Single<MotionPhotoParseResult> motionPhotoParseDisposable = Single.fromCallable(() -> parseMotionPhotoFile(localPath));
-        addSingleDisposable(motionPhotoParseDisposable, new Consumer<MotionPhotoParseResult>() {
-            @Override
-            public void accept(MotionPhotoParseResult motionPhotoParseResult) throws Exception {
-                motionPhotoParseCache.put(localPath, motionPhotoParseResult);
-                _motionPhotoParseLiveData.setValue(motionPhotoParseResult);
+        addSingleDisposable(Single.fromCallable(() -> parseMotionPhotoFile(localPath)), parsed -> {
+            if (localPath.equals(motionPhotoParsePath)) {
+                motionPhotoParsePath = null;
+                _motionPhotoParseLiveData.setValue(parsed);
             }
-        }, new Consumer<Throwable>() {
-            @Override
-            public void accept(Throwable throwable) throws Exception {
-                SLogs.e(PhotoFragment.TAG, "parseMotionPhoto", throwable.getMessage());
+        }, error -> {
+            if (localPath.equals(motionPhotoParsePath)) {
+                motionPhotoParsePath = null;
             }
+            SLogs.e(PhotoFragment.TAG, "parseMotionPhoto", error.getClass().getSimpleName());
         });
     }
 
     private MotionPhotoParseResult parseMotionPhotoFile(String localPath) {
         int type = HeicNative.MOTION_PHOTO_TYPE_NONE;
-        HashMap<String, String> exif = new HashMap<>();
         try {
             if (Utils.isJpeg(localPath)) {
                 MotionPhotoDescriptor descriptor = MotionPhotoDetector.extractJpegXmp(new File(localPath));
@@ -176,11 +202,31 @@ public class PhotoViewModel extends BaseViewModel {
                     type = HeicNative.MOTION_PHOTO_TYPE_HEIC;
                 }
             }
-            exif = loadExifMeta(localPath);
         } catch (Exception e) {
             SLogs.e(PhotoFragment.TAG, "parseMotionPhotoFile", e.getMessage());
         }
-        return new MotionPhotoParseResult(localPath, type, exif);
+        return new MotionPhotoParseResult(localPath, type);
+    }
+
+    private final MutableLiveData<HashMap<String, String>> exif = new MutableLiveData<>();
+    private boolean loadingExif;
+
+    MutableLiveData<HashMap<String, String>> getExif() {
+        return exif;
+    }
+
+    void requestExif(String localPath) {
+        if (loadingExif || exif.getValue() != null) {
+            return;
+        }
+        loadingExif = true;
+        addSingleDisposable(Single.fromCallable(() -> loadExifMeta(localPath)), data -> {
+            loadingExif = false;
+            exif.setValue(data);
+        }, error -> {
+            loadingExif = false;
+            SLogs.e(PhotoFragment.TAG, "Failed to read photo metadata", error.getClass().getSimpleName());
+        });
     }
 
     private HashMap<String, String> loadExifMeta(String localPath) throws IOException {
@@ -235,22 +281,89 @@ public class PhotoViewModel extends BaseViewModel {
     public static class MotionPhotoParseResult {
         public final String localPath;
         public final int type;
-        public final HashMap<String, String> exif;
 
-        MotionPhotoParseResult(String localPath, int type, HashMap<String, String> exif) {
+        MotionPhotoParseResult(String localPath, int type) {
             this.localPath = localPath;
             this.type = type;
-            this.exif = exif;
         }
     }
 
-    public static class MotionPhotoVideoResult {
-        public final String imagePath;
-        public final File videoFile;
+    static final class MotionPhotoClip {
+        final File video;
+        private final File image;
+        private final int type;
+        private final long imageSize;
+        private final long modified;
+        private final long videoSize;
 
-        MotionPhotoVideoResult(String imagePath, File videoFile) {
+        MotionPhotoClip(File image, int type, long imageSize, long modified, File video) {
+            this.image = image;
+            this.type = type;
+            this.imageSize = imageSize;
+            this.modified = modified;
+            this.video = video;
+            videoSize = video.length();
+        }
+
+        boolean matches(File source, int sourceType) {
+            return type == sourceType && image.equals(source) && imageSize > 0
+                    && source.length() == imageSize && source.lastModified() == modified
+                    && videoSize > 0 && video.length() == videoSize;
+        }
+
+        void discard() {
+            if (!video.delete() && video.exists()) {
+                SLogs.e(PhotoFragment.TAG, "Unable to remove motion photo video");
+            }
+        }
+    }
+
+    // Native extraction may finish after the touch ends or Rx disposes the subscription.
+    static final class MotionPhotoRequest {
+        final String imagePath;
+        private boolean cancelled;
+        private boolean reused;
+        private MotionPhotoClip clip;
+
+        MotionPhotoRequest(String imagePath) {
             this.imagePath = imagePath;
-            this.videoFile = videoFile;
+        }
+
+        synchronized boolean isCancelled() {
+            return cancelled;
+        }
+
+        synchronized boolean isReused() {
+            return reused;
+        }
+
+        synchronized void markReused() {
+            if (!cancelled) {
+                reused = true;
+            }
+        }
+
+        synchronized void complete(MotionPhotoClip extracted) {
+            if (cancelled) {
+                extracted.discard();
+            } else {
+                clip = extracted;
+            }
+        }
+
+        @Nullable
+        synchronized MotionPhotoClip takeVideo() {
+            MotionPhotoClip result = clip;
+            clip = null;
+            return result;
+        }
+
+        synchronized void cancel() {
+            cancelled = true;
+            if (clip != null) {
+                clip.discard();
+                clip = null;
+            }
         }
     }
 
@@ -260,200 +373,107 @@ public class PhotoViewModel extends BaseViewModel {
         return _fileProfileConfigLiveData;
     }
 
-    public void getFileDetail(String repoId, String path) {
-        SLogs.d(PhotoFragment.TAG, "getFileDetail()", path);
+    private boolean loadingDetail;
 
-        Single<FileProfileConfigModel> s = Objs.getLoadFileDetailSingle(repoId, path);
-
-        addSingleDisposable(s, new Consumer<FileProfileConfigModel>() {
-            @Override
-            public void accept(FileProfileConfigModel fileProfileConfigModel) throws Exception {
-                getFileDetailLiveData().setValue(fileProfileConfigModel);
-            }
-        }, new Consumer<Throwable>() {
-            @Override
-            public void accept(Throwable throwable) {
-                SeafException seafException = ExceptionUtils.parseByThrowable(throwable);
-                getFileDetailExceptionLiveData().setValue(seafException);
-            }
+    void getFileDetail(String repoId, String path) {
+        if (loadingDetail || _fileProfileConfigLiveData.getValue() != null) {
+            return;
+        }
+        loadingDetail = true;
+        _fileDetailExceptionLiveData.setValue(null);
+        addSingleDisposable(Objs.getLoadFileDetailSingle(repoId, path), model -> {
+            loadingDetail = false;
+            _fileProfileConfigLiveData.setValue(model);
+        }, error -> {
+            loadingDetail = false;
+            _fileDetailExceptionLiveData.setValue(ExceptionUtils.parseByThrowable(error));
         });
     }
 
-    public void checkLocal(String repoId, String fullPath) {
-        Single<List<DirentModel>> direntSingle = AppDatabase.getInstance().direntDao().getListByFullPathAsync(repoId, fullPath);
-        Single<List<FileCacheStatusEntity>> cacheSingle = AppDatabase.getInstance().fileCacheStatusDAO().getByFullPath(repoId, fullPath);
-        Single<DirentModel> d = Single.zip(direntSingle, cacheSingle, new BiFunction<List<DirentModel>, List<FileCacheStatusEntity>, DirentModel>() {
-            @Override
-            public DirentModel apply(List<DirentModel> direntModels, List<FileCacheStatusEntity> fileCacheStatusEntities) throws Exception {
-                if (CollectionUtils.isEmpty(direntModels)) {
-                    return null;
+    // Each fragment owns one immutable photo. Recreated views observe the same result.
+    void loadPhoto(String repoId, String fullPath, boolean retry) {
+        if (loadingPhoto || (!retry && _downloadedUrlLiveData.getValue() != null)) {
+            return;
+        }
+        loadingPhoto = true;
+        getSeafExceptionLiveData().setValue(null);
+        if (retry) {
+            _downloadedUrlLiveData.setValue(null);
+        }
+        HttpIO http = HttpManager.getCurrentLoggedHttp();
+        if (http == null) {
+            loadingPhoto = false;
+            getSeafExceptionLiveData().setValue(SeafException.NETWORK_EXCEPTION);
+            return;
+        }
+        Single<List<DirentModel>> entries = AppDatabase.getInstance().direntDao().getListByFullPathAsync(repoId, fullPath);
+        Single<File> photo = entries.flatMap(items -> {
+            String account = http.getAccount().getSignature();
+            DirentModel item = items.stream()
+                    .filter(entry -> account.equals(entry.related_account))
+                    .findFirst()
+                    .orElseThrow(() -> SeafException.NOT_FOUND_EXCEPTION);
+            File destination = DataManager.getLocalFileCachePath(http.getAccount(), repoId, item.repo_name, fullPath);
+            if (!retry && destination.isFile()) {
+                List<FileCacheStatusEntity> records = AppDatabase.getInstance().fileCacheStatusDAO()
+                        .getByTargetPathSync(account, destination.getAbsolutePath());
+                if (!records.isEmpty() && isCached(item, records.get(0), destination)) {
+                    return Single.just(destination);
                 }
-
-                DirentModel direntModel = direntModels.get(0);
-                if (CollectionUtils.isEmpty(fileCacheStatusEntities)) {
-                    //set null
-                    direntModel.local_file_id = null;
-                    return direntModel;
-                }
-
-                FileCacheStatusEntity entity = fileCacheStatusEntities.get(0);
-                if (TextUtils.equals(entity.file_id, direntModel.id)) {
-                    //set null
-                    direntModel.local_file_id = entity.file_id;
-                }
-                return direntModel;
             }
-        });
-        addSingleDisposable(d, new Consumer<DirentModel>() {
-            @Override
-            public void accept(DirentModel direntModel) throws Exception {
-                getCheckLocalLiveData().setValue(direntModel == null ? new DirentModel() : direntModel);
-            }
-        });
-    }
-
-    private final int SEGMENT_SIZE = 8192;
-    private final FileTransferProgressListener fileTransferProgressListener = new FileTransferProgressListener();
-
-    public void download(DirentModel direntModel) {
-        Single<String> downloadUrlSingle = HttpManager.getCurrentHttp()
-                .execute(FileService.class)
-                .getFileDownloadLinkAsync(direntModel.repo_id, direntModel.full_path, 1);
-
-        Single<String> downloadedFilePathSingle = downloadUrlSingle.flatMap(new Function<String, SingleSource<String>>() {
-            @Override
-            public SingleSource<String> apply(String dlink) throws Exception {
-                //
-                dlink = StringUtils.replace(dlink, "\"", "");
-                int i = dlink.lastIndexOf('/');
-                if (i == -1) {
-                    return null;
-                }
-
-                dlink = dlink.substring(0, i) + "/" + dlink.substring(i + 1);
-                return Single.just(dlink);
-            }
-        }).flatMap(new Function<String, SingleSource<File>>() {
-            @Override
-            public SingleSource<File> apply(String s) throws Exception {
-                if (TextUtils.isEmpty(s)) {
-                    //download url is null
-                    throw SeafException.NETWORK_EXCEPTION;
-                }
-
-                return getDownloadSingle(direntModel, s);
-            }
-        }).flatMap(new Function<File, SingleSource<String>>() {
-            @Override
-            public SingleSource<String> apply(File file) throws Exception {
-                return Single.just(file.getAbsolutePath());
-            }
+            return http.execute(FileService.class).getFileDownloadLinkAsync(repoId, fullPath, 1)
+                    .flatMap(link -> download(http, item, destination, link.replace("\"", "")));
         });
 
-        addSingleDisposable(downloadedFilePathSingle, new Consumer<String>() {
-            @Override
-            public void accept(String s) {
-                getDownloadedPathLiveData().setValue(s);
-            }
-        }, new Consumer<Throwable>() {
-            @Override
-            public void accept(Throwable throwable) throws Exception {
-                SeafException seafException = getSeafExceptionByThrowable(throwable);
-                getSeafExceptionLiveData().setValue(seafException);
-            }
+        addSingleDisposable(photo, file -> {
+            loadingPhoto = false;
+            _downloadedUrlLiveData.setValue(file.getAbsolutePath());
+        }, error -> {
+            loadingPhoto = false;
+            getSeafExceptionLiveData().setValue(getSeafExceptionByThrowable(error));
         });
     }
 
-    private Single<File> getDownloadSingle(DirentModel direntModel, String dlink) {
-        return Single.create(new SingleOnSubscribe<File>() {
-            @Override
-            public void subscribe(SingleEmitter<File> emitter) throws Exception {
-                if (emitter == null || emitter.isDisposed()) {
+    static boolean isCached(DirentModel item, FileCacheStatusEntity record, File destination) {
+        long size = destination.length();
+        return item.related_account != null && item.related_account.equals(record.related_account)
+                && item.id != null && !item.id.isEmpty() && item.id.equals(record.file_id)
+                && size > 0
+                && (record.file_size <= 0 || size == record.file_size);
+    }
+
+    private Single<File> download(HttpIO http, DirentModel item, File destination, String link) {
+        return Single.create(emitter -> {
+            if (emitter.isDisposed()) {
+                return;
+            }
+            Request request = new Request.Builder().url(link).build();
+            Call call = http.getSafeClient().getOkClient().newCall(request);
+            emitter.setCancellable(call::cancel);
+            try (Response response = call.execute()) {
+                ResponseBody body = response.body();
+                if (!response.isSuccessful() || body == null) {
+                    emitter.tryOnError(SeafException.NETWORK_EXCEPTION);
                     return;
                 }
-
-                Account currentAccount = SupportAccountManager.getInstance().getCurrentAccount();
-                File destinationFile = DataManager.getLocalFileCachePath(currentAccount, direntModel.repo_id, direntModel.repo_name, direntModel.full_path);
-
-                Request request = new Request.Builder()
-                        .url(dlink)
-                        .get()
-                        .build();
-
-                Call newCall = HttpManager.getCurrentHttp().getSafeClient().getOkClient().newCall(request);
-
-                try (Response response = newCall.execute()) {
-                    if (!response.isSuccessful()) {
-                        if (!emitter.isDisposed()) {
-                            emitter.onError(SeafException.NETWORK_EXCEPTION);
-                        }
-                        return;
-                    }
-
-                    ResponseBody responseBody = response.body();
-                    if (responseBody == null) {
-                        if (!emitter.isDisposed()) {
-                            emitter.onError(SeafException.NETWORK_EXCEPTION);
-                        }
-                        return;
-                    }
-
-                    long fileSize = responseBody.contentLength();
-                    if (fileSize == -1) {
-                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "download file error -> contentLength is -1");
-                        SLogs.d(PhotoFragment.TAG, destinationFile.getAbsolutePath());
-
-                        fileSize = direntModel.size;
-                    }
-
-                    File tempFile = DataManager.createTempFile();
-                    try (InputStream inputStream = responseBody.byteStream();
-                         FileOutputStream fileOutputStream = new FileOutputStream(tempFile)) {
-
-                        int bytesRead;
-                        byte[] buffer = new byte[SEGMENT_SIZE];
-                        while ((bytesRead = inputStream.read(buffer, 0, buffer.length)) != -1) {
-                            fileOutputStream.write(buffer, 0, bytesRead);
-                        }
-                    }
-
-                    if (!Files.exists(tempFile.toPath())) {
-                        if (!emitter.isDisposed()) {
-                            emitter.onError(SeafException.TRANSFER_FILE_EXCEPTION);
-                        }
-                        return;
-                    }
-
-                    Path path = Files.move(tempFile.toPath(), destinationFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    boolean isSuccess = path.toFile().exists();
-
-                    Files.deleteIfExists(tempFile.toPath());
-
-                    if (isSuccess) {
-                        FileCacheStatusEntity entity = getSaveEntity(direntModel, destinationFile);
-                        AppDatabase.getInstance().fileCacheStatusDAO().insert(entity);
-
-                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "move file success: " + path);
-                        if (!emitter.isDisposed()) {
-                            emitter.onSuccess(destinationFile);
-                        }
-                    } else {
-                        SLogs.d(PhotoFragment.TAG, "getDownloadSingle()", "move file failed: " + path);
-                        if (!emitter.isDisposed()) {
-                            emitter.onError(SeafException.TRANSFER_FILE_EXCEPTION);
-                        }
-                    }
-                } catch (Exception e) {
-                    if (!emitter.isDisposed()) {
-                        emitter.onError(e);
-                    }
-                }
+                long expected = expectedDownloadSize(body.contentLength());
+                String checksum = PhotoDownload.save(body.byteStream(), expected, DataManager.createTempFile(),
+                        destination, emitter::isDisposed);
+                AppDatabase.getInstance().fileCacheStatusDAO().insert(getSaveEntity(item, destination, checksum));
+                emitter.onSuccess(destination);
+            } catch (IOException e) {
+                emitter.tryOnError(e);
             }
         });
     }
 
+    // Only validate against an explicit response Content-Length; unknown lengths must not
+    // reject a complete stream using a potentially stale cached directory item size.
+    static long expectedDownloadSize(long contentLength) {
+        return contentLength >= 0 ? contentLength : -1L;
+    }
 
-    public FileCacheStatusEntity getSaveEntity(DirentModel direntModel, File destinationFile) {
+    private FileCacheStatusEntity getSaveEntity(DirentModel direntModel, File destinationFile, String checksum) {
         FileCacheStatusEntity entity = new FileCacheStatusEntity();
         entity.v = 2;//new version
         entity.repo_id = direntModel.repo_id;
@@ -467,7 +487,7 @@ public class PhotoViewModel extends BaseViewModel {
         entity.file_name = direntModel.name;
         entity.file_size = destinationFile.length();
         entity.file_format = FileUtils.getFileExtension(entity.full_path);
-        entity.file_md5 = FileUtils.getFileMD5ToString(destinationFile).toLowerCase();
+        entity.file_md5 = checksum;
         entity.mime_type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(entity.file_format);
         entity.created_at = System.currentTimeMillis();
         entity.modified_at = entity.created_at;

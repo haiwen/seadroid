@@ -5,7 +5,6 @@ import static android.view.View.INVISIBLE;
 import static android.view.View.VISIBLE;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
@@ -20,21 +19,22 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.exifinterface.media.ExifInterface;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.PlayerView;
 
 import com.blankj.utilcode.util.BarUtils;
-import com.blankj.utilcode.util.FileUtils;
 import com.blankj.utilcode.util.ScreenUtils;
 import com.blankj.utilcode.util.SizeUtils;
 import com.blankj.utilcode.util.SpanUtils;
@@ -48,17 +48,15 @@ import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 import com.seafile.seadroid2.R;
 import com.seafile.seadroid2.SeafException;
-import com.seafile.seadroid2.account.Account;
-import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.annotation.Unstable;
 import com.seafile.seadroid2.compat.ContextCompatKt;
 import com.seafile.seadroid2.config.Constants;
 import com.seafile.seadroid2.databinding.FragmentPhotoViewBinding;
 import com.seafile.seadroid2.databinding.ViewImageExifContainerBinding;
-import com.seafile.seadroid2.framework.datastore.DataManager;
+import com.seafile.seadroid2.databinding.ViewPhotoDetailsBinding;
+import com.seafile.seadroid2.databinding.ViewPhotoErrorBinding;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.glide.GlideApp;
-import com.seafile.seadroid2.framework.model.sdoc.FileProfileConfigModel;
 import com.seafile.seadroid2.framework.util.SLogs;
 import com.seafile.seadroid2.framework.util.Toasts;
 import com.seafile.seadroid2.framework.util.Utils;
@@ -69,11 +67,10 @@ import com.seafile.seadroid2.view.DocProfileView;
 import com.seafile.seadroid2.view.photoview.OnPhotoTapListener;
 import com.seafile.seadroid2.view.photoview.OnViewActionEndListener;
 import com.seafile.seadroid2.view.photoview.OnViewDragListener;
+import com.seafile.seadroid2.view.photoview.PhotoView;
 import com.seafile.seadroid2.view.photoview.ScrollDirection;
-import com.seafile.seadroid2.view.photoview.ScrollStatus;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Locale;
 
@@ -81,21 +78,17 @@ import java.util.Locale;
 public class PhotoFragment extends BaseFragment {
     public static final String TAG = "PhotoFragment";
     private FragmentPhotoViewBinding binding;
-    private FileProfileConfigModel configModel;
+    private ViewPhotoDetailsBinding details;
+    private ViewPhotoErrorBinding error;
     private String repoId, repoName, fullPath;
     private String imageUrl;
     private boolean isNightMode = false;
     private boolean canScrollBottomLayout = true;
 
-    private ImagePreviewHelper imagePreviewHelper;
-    private OnPhotoTapListener onPhotoTapListener;
+    private ImagePreviewHelper detailDrag;
     private String serverUrl;
     private File destinationFile;
     private boolean notEdit;
-
-    public void setOnPhotoTapListener(OnPhotoTapListener onPhotoTapListener) {
-        this.onPhotoTapListener = onPhotoTapListener;
-    }
 
     public static PhotoFragment newInstance(String url) {
         Bundle args = new Bundle();
@@ -136,34 +129,29 @@ public class PhotoFragment extends BaseFragment {
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString("repoId", repoId);
-        outState.putString("repoName", repoName);
-        outState.putString("fullPath", fullPath);
-        outState.putString("image_url", imageUrl);
+        // FragmentStateAdapter can evict this page while the carousel stays open.
+        PhotoViewport viewport = captureViewport();
+        if (viewport != null) {
+            viewport.save(outState);
+        }
     }
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        if (savedInstanceState != null) {
-            repoId = savedInstanceState.getString("repoId");
-            repoName = savedInstanceState.getString("repoName");
-            fullPath = savedInstanceState.getString("fullPath");
-            imageUrl = savedInstanceState.getString("image_url");
-            notEdit = savedInstanceState.getBoolean("notEdit", true);
-        } else {
-            Bundle args = getArguments();
-            if (args == null) {
-                return;
+        Bundle args = requireArguments();
+        repoId = args.getString("repoId");
+        repoName = args.getString("repoName");
+        fullPath = args.getString("fullPath");
+        imageUrl = args.getString("image_url");
+        serverUrl = args.getString("serverUrl");
+        notEdit = args.getBoolean("notEdit", true);
+        if (savedInstanceState != null && !viewportPending) {
+            PhotoViewport viewport = PhotoViewport.read(savedInstanceState);
+            if (viewport != null) {
+                restoreViewport(viewport);
             }
-
-            repoId = args.getString("repoId");
-            repoName = args.getString("repoName");
-            fullPath = args.getString("fullPath");
-            imageUrl = args.getString("image_url");
-            serverUrl = args.getString("serverUrl");
-            notEdit = args.getBoolean("notEdit", true);
         }
 
         int currentNightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -199,71 +187,27 @@ public class PhotoFragment extends BaseFragment {
 
         initView();
 
-        initHelper();
-
-        load();
-    }
-
-    private void initHelper() {
-        if (canScrollBottomLayout) {
-            imagePreviewHelper = new ImagePreviewHelper(requireContext());
-        }
-    }
-
-    private File getLocalDestinationFile(String repoId, String repoName, String fullPathInRepo) {
-        Account account = SupportAccountManager.getInstance().getCurrentAccount();
-        return DataManager.getLocalFileCachePath(account, repoId, repoName, fullPathInRepo);
+        load(false);
     }
 
     private void intViewModel() {
         getViewModel().getSeafExceptionLiveData().observe(getViewLifecycleOwner(), new Observer<SeafException>() {
             @Override
             public void onChanged(SeafException e) {
-                binding.progressBar.setVisibility(GONE);
-                binding.errorView.setVisibility(VISIBLE);
-            }
-        });
-
-        getViewModel().getFileDetailExceptionLiveData().observe(getViewLifecycleOwner(), new Observer<SeafException>() {
-            @Override
-            public void onChanged(SeafException e) {
-                binding.bottomProgressBar.setVisibility(GONE);
-                binding.bottomErrorView.setVisibility(VISIBLE);
-                binding.bottomErrorDesc.setText(e.getMessage());
-
-            }
-        });
-
-        getViewModel().getCheckLocalLiveData().observe(getViewLifecycleOwner(), new Observer<DirentModel>() {
-            @Override
-            public void onChanged(DirentModel direntModel) {
-                if (direntModel == null) {
-                    binding.photoView.setImageResource(R.drawable.icon_image_error_filled);
-                    binding.progressBar.setVisibility(GONE);
+                if (e == null) {
                     return;
                 }
-
-                if (TextUtils.isEmpty(direntModel.local_file_id)) {
-                    getViewModel().download(direntModel);
-                } else {
-                    destinationFile = getLocalDestinationFile(direntModel.repo_id, direntModel.repo_name, direntModel.full_path);
-                    if (FileUtils.isFileExists(destinationFile)) {
-                        if (Utils.isGif(fullPath)) {
-                            loadLocalGifFile(destinationFile.getAbsolutePath());
-                        } else {
-                            loadLocalImageFile(destinationFile.getAbsolutePath());
-                        }
-                    } else {
-                        getViewModel().download(direntModel);
-                    }
-                }
+                showImageError();
             }
         });
-
 
         getViewModel().getDownloadedPathLiveData().observe(getViewLifecycleOwner(), new Observer<String>() {
             @Override
             public void onChanged(String rawPath) {
+                if (rawPath == null) {
+                    return;
+                }
+                hideImageError();
                 destinationFile = new File(rawPath);
                 if (Utils.isGif(fullPath)) {
                     loadLocalGifFile(destinationFile.getAbsolutePath());
@@ -284,80 +228,53 @@ public class PhotoFragment extends BaseFragment {
         // video data
         getViewModel().getMotionPhotoVideoLiveData().observe(getViewLifecycleOwner(), this::handleMotionPhotoVideoResult);
 
-        // photo detail data
-        getViewModel().getFileDetailLiveData().observe(getViewLifecycleOwner(), new Observer<FileProfileConfigModel>() {
-            @Override
-            public void onChanged(FileProfileConfigModel configModel) {
-                binding.bottomProgressBar.setVisibility(GONE);
-
-                //
-                PhotoFragment.this.configModel = configModel;
-
-                DocProfileView detailView = new DocProfileView(requireContext());
-                detailView.parseData(configModel);
-
-                if (configModel.isMetadataEnabled() && !notEdit) {
-                    binding.profileActionbarContainer.setVisibility(VISIBLE);
-                } else {
-                    binding.profileActionbarContainer.setVisibility(INVISIBLE);
-                }
-
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                binding.bottomDetailsContainer.addView(detailView, 1, lp);
-
-            }
-        });
-
-        getParentViewModel().getTapLiveData().observe(requireActivity(), new Observer<Integer>() {
-            @Override
-            public void onChanged(Integer unused) {
-                if (motionPhotoType == HeicNative.MOTION_PHOTO_TYPE_NONE || motionPhotoType == -1) {
-                    return;
-                }
-                if (imagePreviewHelper != null) {
-                    imagePreviewHelper.tap();
-                }
-            }
-        });
+        getParentViewModel().getToolbarVisible().observe(getViewLifecycleOwner(),
+                visible -> updateLiveBadge(isBottomShowing ? 0f : 1f));
     }
 
     private void initView() {
-        binding.edit.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (configModel == null) {
-                    SLogs.d(TAG, "configModel is null, can not click.");
-                    return;
-                }
-                Intent intent = FileProfileEditorActivity.getIntent(requireContext(), repoId, configModel);
-                startActivity(intent);
-            }
-        });
-
         // live photo
         FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) binding.btnLivePhoto.getLayoutParams();
         fl.topMargin = BarUtils.getStatusBarHeight() + CarouselImagePreviewActivity.actionbarHeight + Constants.DP.DP_8;
         fl.leftMargin = Constants.DP.DP_8;
         binding.btnLivePhoto.setLayoutParams(fl);
 
-        // desc
-        TextView descTextView = binding.errorView.findViewById(R.id.desc);
-        SpanUtils.with(descTextView)
-                .append(getString(R.string.error_image_load))
-                .setForegroundColor(ContextCompatKt.getColorCompat(requireContext(), isNightMode ? R.color.material_grey_100 : R.color.material_grey_911))
-                .append(",")
-                .append("  ")
-                .append(getString(R.string.retry_with_click))
-                .setClickSpan(ContextCompatKt.getColorCompat(requireContext(), R.color.fancy_orange), true, new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        load();
-                    }
-                })
-                .create();
-
         initPhotoView();
-        initBottomDetailLayout();
+        if (canScrollBottomLayout) {
+            initBottomDetailLayout();
+        }
+    }
+
+    private PhotoViewport restoredViewport;
+    private boolean viewportPending;
+
+    void restoreViewport(@NonNull PhotoViewport viewport) {
+        restoredViewport = viewport;
+        viewportPending = true;
+    }
+
+    @Nullable
+    PhotoViewport captureViewport() {
+        if (viewportPending || getView() == null) {
+            return restoredViewport;
+        }
+        PhotoViewport current = PhotoViewport.capture(binding.photoView, restoredViewport);
+        restoredViewport = current;
+        return current;
+    }
+
+    private void applyPendingViewport() {
+        if (!viewportPending) {
+            return;
+        }
+        // Glide invokes its listener before setting the drawable, which resets the matrix.
+        PhotoView photo = binding.photoView;
+        OneShotPreDrawListener.add(photo, () -> {
+            if (viewportPending && getView() != null && binding.photoView == photo) {
+                restoredViewport.apply(photo);
+                viewportPending = false;
+            }
+        });
     }
 
     private void initPhotoView() {
@@ -365,6 +282,11 @@ public class PhotoFragment extends BaseFragment {
         binding.photoView.setZoomTransitionDuration(300);
         binding.photoView.setMaximumScale(3f);
         binding.photoView.setMinimumScale(1f);
+        binding.photoView.setOnScaleChangeListener((scaleFactor, focusX, focusY) -> {
+            if (!viewportPending && restoredViewport != null) {
+                restoredViewport = null;
+            }
+        });
         binding.photoView.setOnViewActionEndListener(new OnViewActionEndListener() {
             @Override
             public void onEnd() {
@@ -381,14 +303,14 @@ public class PhotoFragment extends BaseFragment {
                     return;
                 }
 
-                getParentViewModel().getTapLiveData().setValue(0);
+                getParentViewModel().toggleToolbar();
             }
         });
 
         binding.photoView.setOnViewDragListener(new OnViewDragListener() {
             @Override
             public void onDrag(ScrollDirection direction, float dx, float dy) {
-                onPhotoViewDrag(direction, dy);
+                onPhotoViewDrag(dy);
             }
         });
 
@@ -405,28 +327,59 @@ public class PhotoFragment extends BaseFragment {
      * bottomLayout's height is 2/3 of screen height
      */
     private void initBottomDetailLayout() {
-        int height = screenHeight / 3 * 2;
+        int height = screenHeight - screenHeight / 3;
+        detailDrag = new ImagePreviewHelper(height / 2f, SizeUtils.dp2px(100));
         FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) binding.bottomLayout.getLayoutParams();
         flp.height = height;
         binding.bottomLayout.setLayoutParams(flp);
         binding.bottomLayout.setTranslationY(screenHeight);
+    }
 
-        binding.bottomScrollView.setOnViewActionEndListener(new OnViewActionEndListener() {
+    private void ensureDetails() {
+        if (details != null) {
+            return;
+        }
+        details = ViewPhotoDetailsBinding.bind(binding.detailStub.inflate());
+        getViewModel().getFileDetailExceptionLiveData().observe(getViewLifecycleOwner(), failure -> {
+            details.bottomProgressBar.setVisibility(failure == null ? VISIBLE : GONE);
+            details.bottomErrorView.setVisibility(failure == null ? GONE : VISIBLE);
+            if (failure != null) {
+                details.bottomErrorDesc.setText(failure.getMessage());
+            }
+        });
+        getViewModel().getExif().observe(getViewLifecycleOwner(), data -> {
+            try {
+                addTextView(data);
+            } catch (NumberFormatException e) {
+                SLogs.e(TAG, "Invalid EXIF number");
+            }
+        });
+        getViewModel().getFileDetailLiveData().observe(getViewLifecycleOwner(), model -> {
+            details.bottomProgressBar.setVisibility(GONE);
+            DocProfileView profile = new DocProfileView(requireContext());
+            profile.parseData(model);
+            details.profileActionbarContainer.setVisibility(model.isMetadataEnabled() && !notEdit ? VISIBLE : INVISIBLE);
+            details.edit.setOnClickListener(v ->
+                    startActivity(FileProfileEditorActivity.getIntent(requireContext(), repoId, model)));
+            details.bottomDetailsContainer.addView(profile, 1, new LinearLayout.LayoutParams(-1, -2));
+        });
+
+        details.bottomScrollView.setOnViewActionEndListener(new OnViewActionEndListener() {
             @Override
             public void onEnd() {
                 onActionUp();
             }
         });
 
-        binding.bottomScrollView.setOnViewDragListener(new OnViewDragListener() {
+        details.bottomScrollView.setOnViewDragListener(new OnViewDragListener() {
             @Override
             public void onDrag(ScrollDirection direction, float dx, float dy) {
                 // Modify the scroll threshold judgment logic
                 if (direction == ScrollDirection.RIGHT || direction == ScrollDirection.LEFT) {
-                    binding.bottomScrollView.requestDisallowInterceptTouchEvent(false);
+                    details.bottomScrollView.requestDisallowInterceptTouchEvent(false);
                 } else {
-                    binding.bottomScrollView.requestDisallowInterceptTouchEvent(true);
-                    onPhotoViewDrag(direction, dy);
+                    details.bottomScrollView.requestDisallowInterceptTouchEvent(true);
+                    onPhotoViewDrag(dy);
                 }
             }
         });
@@ -440,165 +393,107 @@ public class PhotoFragment extends BaseFragment {
 
     private final int screenHeight = ScreenUtils.getScreenHeight();
 
-    private int photoTranslationY;
-    private int bottomTranslationY = screenHeight;
-
-    private final int animateDuration = 200;
-    /**
-     * current scroll distance
-     */
-    private float totalDistance = 0;
-
-    /**
-     * if the scroll exceeds this distance, when the gesture is ACTION_UP, it will automatically expand or close
-     */
-    private final int triggerDistance = SizeUtils.dp2px(100);
+    private static final int DETAIL_ANIMATION_MS = 200;
+    private boolean draggingDetails;
 
     private void onActionUp() {
-        if (!canScrollBottomLayout) {
+        if (!draggingDetails) {
             return;
         }
-
-        if (totalDistance == 0) {
-            return;
-        }
-
-        ScrollDirection scrollDirection;
-        if (isBottomShowing) {
-            scrollDirection = ScrollDirection.DOWN;
-        } else {
-            scrollDirection = ScrollDirection.UP;
-        }
-
         binding.bottomLayout.requestDisallowInterceptTouchEvent(false);
-        if (totalDistance < triggerDistance) {
-
-            DetailLayoutShowModel showModel = new DetailLayoutShowModel((int) totalDistance, scrollDirection, ScrollStatus.CANCELLED, isBottomShowing);
-            getParentViewModel().getScrolling().setValue(showModel);
-
-            if (imagePreviewHelper != null) {
-                imagePreviewHelper.gradientLayout(showModel);
-            }
-
-            //notice:
-            //toggle first, in order to show the animation
-            toggleBottomShowingValue();
-
-            //
-            toggleDetailLayout();
-
-            //toggle again
-            toggleBottomShowingValue();
-            return;
-        }
-
-        DetailLayoutShowModel showModel = new DetailLayoutShowModel((int) totalDistance, scrollDirection, ScrollStatus.FINISHED, isBottomShowing);
-        getParentViewModel().getScrolling().setValue(showModel);
-
-        if (imagePreviewHelper != null) {
-            imagePreviewHelper.gradientLayout(showModel);
-        }
-
-        toggleDetailLayout();
-        toggleBottomShowingValue();
+        boolean toggle = detailDrag.shouldToggle();
+        settleDetails(toggle ? !isBottomShowing : isBottomShowing);
     }
 
-    private void onPhotoViewDrag(ScrollDirection scrollDirection, float dY) {
-        if (!canScrollBottomLayout) {
+    private void onPhotoViewDrag(float dy) {
+        if (detailDrag == null || !detailDrag.drag(isBottomShowing, dy)) {
             return;
         }
-
-        //When the bottomLayout is already fully displayed, no further scrolling up is allowed
-        if (bottomTranslationY == screenHeight && dY > 0) {
-            return;
+        if (!draggingDetails) {
+            binding.photoView.animate().cancel();
+            binding.bottomLayout.animate().cancel();
+            draggingDetails = true;
         }
+        float fraction = detailDrag.openFraction(isBottomShowing);
+        binding.bottomLayout.setTranslationY(screenHeight - fraction * (screenHeight - screenHeight / 3));
+        binding.photoView.setTranslationY(fraction * expandedPhotoOffset());
+        updateDetailAppearance(detailDrag.appearance(isBottomShowing));
+    }
 
-        //When the bottomLayout is already fully hidden, no further scrolling down is allowed
-        if (bottomTranslationY <= screenHeight / 3 && dY < 0) {
-            return;
-        }
-
-        totalDistance += Math.abs(dY);
-
-        DetailLayoutShowModel showModel = new DetailLayoutShowModel((int) totalDistance, scrollDirection, ScrollStatus.SCROLLING, isBottomShowing);
-        getParentViewModel().getScrolling().setValue(showModel);
-
-        if (imagePreviewHelper != null) {
-            imagePreviewHelper.gradientLayout(showModel);
-        }
-
-        photoTranslationY += (int) (dY);
-        bottomTranslationY += (int) (dY * 2f);
-
-        binding.photoView.setTranslationY(photoTranslationY);
-        binding.bottomLayout.setTranslationY(bottomTranslationY);
-
-//        SLogs.e("totalDis = " + totalDistance + ", photoTY = " + photoTranslationY + ", bottomTY = " + bottomTranslationY + ", dY = " + dY);
+    private float expandedPhotoOffset() {
+        RectF bounds = binding.photoView.getDisplayRect();
+        return bounds == null ? 0f : screenHeight / 6f - bounds.centerY();
     }
 
     public void toggle() {
-        toggleDetailLayout();
-        toggleBottomShowingValue();
+        if (binding != null && detailDrag != null) {
+            settleDetails(!isBottomShowing);
+        }
     }
 
-    private void toggleDetailLayout() {
-        if (!canScrollBottomLayout) {
-            return;
-        }
-
-//        if (binding.errorView.getVisibility() == VISIBLE) {
-//            return;
-//        }
-
-        if (isBottomShowing) {
-            //Automatically scroll to the bottom of the screen
-            photoTranslationY = 0;
-            bottomTranslationY = screenHeight;
-        } else {
-            //Automatically scrolls to 1/3 of the screen
-            bottomTranslationY = screenHeight / 3;
-
-            //
-            RectF displayRect = binding.photoView.getDisplayRect();
-            if (displayRect != null) {
-                float imageCenterY = (displayRect.top + displayRect.bottom) / 2;
-                photoTranslationY = (int) (screenHeight / 6f - imageCenterY);
+    private void settleDetails(boolean open) {
+        boolean cancelled = open == isBottomShowing;
+        draggingDetails = false;
+        detailDrag.reset();
+        isBottomShowing = open;
+        if (open && !cancelled) {
+            ensureDetails();
+            getViewModel().getFileDetail(repoId, fullPath);
+            if (currentLocalImagePath != null) {
+                getViewModel().requestExif(currentLocalImagePath);
             }
         }
-        totalDistance = 0;
-
+        updateDetailAppearance(DetailLayoutShowModel.settled(open, cancelled));
         binding.photoView.animate()
-                .translationY(photoTranslationY)
-                .setDuration(animateDuration)
+                .translationY(open ? expandedPhotoOffset() : 0f)
+                .setDuration(DETAIL_ANIMATION_MS)
                 .start();
-
         binding.bottomLayout.animate()
-                .translationY(bottomTranslationY)
-                .setDuration(animateDuration)
+                .translationY(open ? screenHeight / 3 : screenHeight)
+                .setDuration(DETAIL_ANIMATION_MS)
                 .start();
     }
 
-    private void toggleBottomShowingValue() {
-        isBottomShowing = !isBottomShowing;
+    private void updateDetailAppearance(DetailLayoutShowModel appearance) {
+        getParentViewModel().getScrolling().setValue(appearance);
+        updateLiveBadge(appearance.toolbarAlpha);
     }
 
+    private void showImageError() {
+        binding.progressBar.setVisibility(GONE);
+        if (error == null) {
+            error = ViewPhotoErrorBinding.bind(binding.errorStub.inflate());
+            SpanUtils.with(error.desc)
+                    .append(getString(R.string.error_image_load))
+                    .setForegroundColor(ContextCompatKt.getColorCompat(requireContext(),
+                            isNightMode ? R.color.material_grey_100 : R.color.material_grey_911))
+                    .append(",  ")
+                    .append(getString(R.string.retry_with_click))
+                    .setClickSpan(ContextCompatKt.getColorCompat(requireContext(), R.color.fancy_orange),
+                            true, v -> load(true))
+                    .create();
+        }
+        error.getRoot().setVisibility(VISIBLE);
+    }
 
-    private void load() {
+    private void hideImageError() {
+        if (error != null) {
+            error.getRoot().setVisibility(GONE);
+        }
+    }
+
+    private void load(boolean retry) {
         if (binding.progressBar.getVisibility() == GONE) {
             binding.progressBar.setVisibility(VISIBLE);
         }
 
-        if (binding.errorView.getVisibility() == VISIBLE) {
-            binding.errorView.setVisibility(GONE);
-        }
+        hideImageError();
 
         if (!TextUtils.isEmpty(imageUrl)) {
             loadUrl(imageUrl);
         } else {
-            loadThumbnailAndRequestRawUrl();
+            getViewModel().loadPhoto(repoId, fullPath, retry);
         }
-
-        getViewModel().getFileDetail(repoId, fullPath);
     }
 
     //remote url
@@ -610,22 +505,18 @@ public class PhotoFragment extends BaseFragment {
                 .listener(new RequestListener<Drawable>() {
                     @Override
                     public boolean onLoadFailed(@Nullable GlideException e, @Nullable Object model, @NonNull Target<Drawable> target, boolean isFirstResource) {
-                        binding.progressBar.setVisibility(GONE);
-                        binding.errorView.setVisibility(VISIBLE);
+                        showImageError();
                         return false;
                     }
 
                     @Override
                     public boolean onResourceReady(@NonNull Drawable resource, @NonNull Object model, Target<Drawable> target, @NonNull DataSource dataSource, boolean isFirstResource) {
                         binding.progressBar.setVisibility(GONE);
+                        applyPendingViewport();
                         return false;
                     }
                 })
                 .into(binding.photoView);
-    }
-
-    private void loadThumbnailAndRequestRawUrl() {
-        getViewModel().checkLocal(repoId, fullPath);
     }
 
     // local image file
@@ -659,14 +550,14 @@ public class PhotoFragment extends BaseFragment {
                 .listener(new RequestListener<Drawable>() {
                     @Override
                     public boolean onLoadFailed(@Nullable GlideException e, @Nullable Object model, @NonNull Target<Drawable> target, boolean isFirstResource) {
-                        binding.progressBar.setVisibility(GONE);
-                        binding.errorView.setVisibility(VISIBLE);
+                        showImageError();
                         return false;
                     }
 
                     @Override
                     public boolean onResourceReady(@NonNull Drawable resource, @NonNull Object model, Target<Drawable> target, @NonNull DataSource dataSource, boolean isFirstResource) {
                         binding.progressBar.setVisibility(GONE);
+                        applyPendingViewport();
                         handleLocalImageLoaded(oriUrl);
                         return false;
                     }
@@ -682,32 +573,30 @@ public class PhotoFragment extends BaseFragment {
     /**
      * Pure UI: update the "Live" button according to the motion photo type. Must be called on the main thread.
      */
-    private void applyMotionPhotoUi(int type) {
-        if (type == HeicNative.MOTION_PHOTO_TYPE_HEIC || type == HeicNative.MOTION_PHOTO_TYPE_JPEG) {
-            binding.btnLivePhoto.setVisibility(VISIBLE);
-            if (canScrollBottomLayout && imagePreviewHelper != null) {
-                imagePreviewHelper.setActionViews(binding.btnLivePhoto);
-            }
-        } else {
-            binding.btnLivePhoto.setVisibility(GONE);
+    private void updateLiveBadge(float alpha) {
+        boolean motion = motionPhotoType == HeicNative.MOTION_PHOTO_TYPE_HEIC
+                || motionPhotoType == HeicNative.MOTION_PHOTO_TYPE_JPEG;
+        boolean visible = motion && alpha > 0f && Boolean.TRUE.equals(getParentViewModel().getToolbarVisible().getValue());
+        if (visible) {
+            binding.btnLivePhoto.setAlpha(alpha);
         }
+        binding.btnLivePhoto.setVisibility(visible ? VISIBLE : GONE);
     }
 
-    /**
-     * After the local image is loaded successfully: perform motion photo detection and EXIF parsing on a background thread (to avoid blocking the main thread,
-     * especially on slow/low-memory devices), then return to the main thread to update the UI.
-     */
     private void handleLocalImageLoaded(String oriUrl) {
         if (TextUtils.isEmpty(oriUrl)) {
             return;
         }
 
+        releasePlayer();
         currentLocalImagePath = oriUrl;
-        stopPlay();
         motionPhotoType = -1;
-        applyMotionPhotoUi(HeicNative.MOTION_PHOTO_TYPE_NONE);
+        updateLiveBadge(0f);
 
-        getViewModel().parseMotionPhoto(oriUrl);
+        detectVisibleMotionPhoto();
+        if (isBottomShowing) {
+            getViewModel().requestExif(oriUrl);
+        }
     }
 
     private void applyMotionPhotoParseResult(PhotoViewModel.MotionPhotoParseResult result) {
@@ -716,43 +605,56 @@ public class PhotoFragment extends BaseFragment {
         }
 
         motionPhotoType = result.type;
-        applyMotionPhotoUi(result.type);
-        try {
-            addTextView(result.exif);
-        } catch (Exception e) {
-            SLogs.e(e.getMessage());
-        }
+        updateLiveBadge(isBottomShowing ? 0f : 1f);
     }
 
+    private PlayerView playerView;
     private ExoPlayer exoPlayer;
 
-    /**
-     * Temporary file of the motion photo video, cleaned up in releasePlayer after playback ends.
-     */
-    private File livePhotoVideoFile;
+    @Override
+    public void onResume() {
+        super.onResume();
+        detectVisibleMotionPhoto();
+    }
 
-    /**
-     * Whether the motion photo video is being extracted in the background, to prevent repeated triggering on long press.
-     */
-    private boolean isLivePhotoExtracting = false;
+    private void detectVisibleMotionPhoto() {
+        // ViewPager2 keeps adjacent pages STARTED. Only inspect the selected photo.
+        if (!isResumed() || currentLocalImagePath == null || motionPhotoType != -1) {
+            return;
+        }
+        getViewModel().parseMotionPhoto(currentLocalImagePath);
+    }
 
     @Override
     public void onDestroyView() {
-        super.onDestroyView();
-
+        if (!viewportPending && binding != null) {
+            restoredViewport = PhotoViewport.capture(binding.photoView, restoredViewport);
+        }
         releasePlayer();
+        playerView = null;
+        GlideApp.with(this).clear(binding.photoView);
+        binding.photoView.animate().cancel();
+        binding.bottomLayout.animate().cancel();
+        detailDrag = null;
+        draggingDetails = false;
+        binding = null;
+        currentLocalImagePath = null;
+        motionPhotoType = -1;
+        details = null;
+        error = null;
+        isBottomShowing = false;
+        super.onDestroyView();
     }
 
     @Override
     public void onPause() {
+        releasePlayer();
         super.onPause();
-
-        stopPlay();
     }
 
     @OptIn(markerClass = Unstable.class)
     private void playLivePhotoVideo() {
-        if (motionPhotoType == -1 || motionPhotoType ==  HeicNative.MOTION_PHOTO_TYPE_NONE) {
+        if (motionPhotoType == -1 || motionPhotoType == HeicNative.MOTION_PHOTO_TYPE_NONE) {
             return;
         }
 
@@ -764,7 +666,7 @@ public class PhotoFragment extends BaseFragment {
             return;
         }
 
-        if (isLivePhotoExtracting) {
+        if (!isResumed()) {
             return;
         }
 
@@ -775,65 +677,68 @@ public class PhotoFragment extends BaseFragment {
             return;
         }
 
-        isLivePhotoExtracting = true;
         getViewModel().extractMotionPhotoVideo(imageFile, imageMotionPhotoType);
     }
 
-    private void handleMotionPhotoVideoResult(PhotoViewModel.MotionPhotoVideoResult result) {
-        isLivePhotoExtracting = false;
-        if (result == null) {
+    private void handleMotionPhotoVideoResult(@Nullable PhotoViewModel.MotionPhotoRequest request) {
+        if (request == null) {
+            return;
+        }
+        if (!isResumed() || binding == null || !TextUtils.equals(currentLocalImagePath, request.imagePath)) {
+            getViewModel().cancelMotionPhotoVideo();
             return;
         }
 
-        if (!isAdded() || getView() == null ||
-                !TextUtils.equals(currentLocalImagePath, result.imagePath)) {
-            FileUtils.delete(result.videoFile);
-            return;
-        }
-
-        if (result.videoFile == null) {
+        File video = getViewModel().videoForPlayback(request);
+        if (video == null) {
+            getViewModel().cancelMotionPhotoVideo();
             Toasts.show(R.string.not_available);
             return;
         }
-
-        startLivePhotoPlayback(result.videoFile);
+        startLivePhotoPlayback(video);
     }
 
     private void startLivePhotoPlayback(File videoFile) {
-        if (livePhotoVideoFile != null && !livePhotoVideoFile.equals(videoFile)) {
-            FileUtils.delete(livePhotoVideoFile);
+        if (playerView == null) {
+            playerView = (PlayerView) binding.playerStub.inflate();
         }
-
-        livePhotoVideoFile = videoFile;
-
         if (exoPlayer == null) {
-            exoPlayer = new ExoPlayer.Builder(requireContext()).build();
-            exoPlayer.setRepeatMode(Player.REPEAT_MODE_ALL);
-            exoPlayer.addListener(new Player.Listener() {
+            ExoPlayer player = new ExoPlayer.Builder(requireContext()).build();
+            exoPlayer = player;
+            player.setRepeatMode(Player.REPEAT_MODE_ALL);
+            player.addListener(new Player.Listener() {
+                @Override
+                public void onPlayerError(@NonNull PlaybackException error) {
+                    if (exoPlayer == player) {
+                        stopPlay();
+                        getViewModel().releaseMotionPhotoVideo();
+                        Toasts.show(R.string.not_available);
+                    }
+                }
+
                 @Override
                 public void onPlaybackStateChanged(int playbackState) {
+                    if (exoPlayer != player || !isResumed() || playerView == null) {
+                        return;
+                    }
                     switch (playbackState) {
-                        case Player.STATE_BUFFERING: //loading
-
-                            break;
                         case Player.STATE_READY:
-                            binding.playerView.setVisibility(VISIBLE);
+                            playerView.setVisibility(VISIBLE);
                             binding.photoView.setVisibility(GONE);
                             break;
                         case Player.STATE_ENDED:
                             binding.photoView.setVisibility(VISIBLE);
-                            binding.playerView.setVisibility(GONE);
+                            playerView.setVisibility(GONE);
                             break;
                     }
                 }
             });
-            binding.playerView.setPlayer(exoPlayer);
+            playerView.setPlayer(player);
         }
 
         exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)));
         exoPlayer.prepare();
         exoPlayer.play();
-        //
         vibrateOnce();
     }
 
@@ -849,6 +754,7 @@ public class PhotoFragment extends BaseFragment {
     }
 
     private void stopPlay() {
+        getViewModel().cancelMotionPhotoVideo();
         if (exoPlayer == null) {
             return;
         }
@@ -856,20 +762,19 @@ public class PhotoFragment extends BaseFragment {
         exoPlayer.stop();
         exoPlayer.clearMediaItems();
 
-        binding.playerView.setVisibility(GONE);
+        playerView.setVisibility(GONE);
         binding.photoView.setVisibility(VISIBLE);
     }
 
     private void releasePlayer() {
+        stopPlay();
         if (exoPlayer != null) {
+            playerView.setPlayer(null);
             exoPlayer.release();
             exoPlayer = null;
         }
 
-        if (livePhotoVideoFile != null) {
-            FileUtils.delete(livePhotoVideoFile);
-            livePhotoVideoFile = null;
-        }
+        getViewModel().releaseMotionPhotoVideo();
     }
 
 
@@ -883,131 +788,19 @@ public class PhotoFragment extends BaseFragment {
                 .listener(new RequestListener<GifDrawable>() {
                     @Override
                     public boolean onLoadFailed(@Nullable GlideException e, @Nullable Object model, @NonNull Target<GifDrawable> target, boolean isFirstResource) {
-                        binding.progressBar.setVisibility(GONE);
-                        binding.errorView.setVisibility(VISIBLE);
+                        showImageError();
                         return false;
                     }
 
                     @Override
                     public boolean onResourceReady(@NonNull GifDrawable resource, @NonNull Object model, Target<GifDrawable> target, @NonNull DataSource dataSource, boolean isFirstResource) {
                         binding.progressBar.setVisibility(GONE);
-                        // Image loaded successfully
+                        applyPendingViewport();
                         SLogs.d(TAG, "loadOriGifUrl()", dataSource.name() + ": " + isFirstResource + ": " + rawUrl);
                         return false;
                     }
                 })
                 .into(binding.photoView);
-    }
-
-    @SuppressWarnings("unused")
-    private HashMap<String, String> loadExifMeta(String localPath) {
-        HashMap<String, String> exifMap = new HashMap<>();
-
-        try {
-            ExifInterface exifInterface = new ExifInterface(localPath);
-
-            if (!exifInterface.hasAttribute(ExifInterface.TAG_MODEL)) {
-                return exifMap;
-            }
-
-            // 1. Read camera model
-            String cameraModel = exifInterface.getAttribute(ExifInterface.TAG_MODEL);
-            SLogs.d(TAG, "ExifData", "Camera model: " + cameraModel);
-            if (!TextUtils.isEmpty(cameraModel)) {
-                exifMap.put("_model", cameraModel);
-            }
-
-            // 2. Read creation time
-            String dateTime = exifInterface.getAttribute(ExifInterface.TAG_DATETIME);
-            if (TextUtils.isEmpty(dateTime)) {
-                dateTime = exifInterface.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL);
-            }
-            SLogs.d(TAG, "ExifData", "Creation time: " + dateTime);
-            if (!TextUtils.isEmpty(dateTime)) {
-                long m = TimeUtils.string2Millis(dateTime, "yyyy:MM:dd HH:mm:ss");
-                String d = TimeUtils.millis2String(m, "yyyy-MM-dd HH:mm:ss");
-                exifMap.put("_datetime", d);
-            }
-
-
-            // 3. Read dimensions (requires extra handling)
-            int width = exifInterface.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0);
-            int height = exifInterface.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0);
-            String wh = width + "x" + height;
-            exifMap.put("_width_height", wh);
-            SLogs.d(TAG, "ExifData", "Dimensions: " + wh);
-
-            // 4. Read color space
-            String colorSpace = exifInterface.getAttribute(ExifInterface.TAG_COLOR_SPACE);
-            SLogs.d(TAG, "ExifData", "Color space: " + colorSpace);
-            if (!TextUtils.isEmpty(colorSpace)) {
-                exifMap.put("_color_space", colorSpace);
-            }
-
-//            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-//                ImageDecoder.Source source = ImageDecoder.createSource(new File(localPath));
-//                ImageDecoder.decodeBitmap(source, new ImageDecoder.OnHeaderDecodedListener() {
-//                    @Override
-//                    public void onHeaderDecoded(@NonNull ImageDecoder decoder, @NonNull ImageDecoder.ImageInfo info, @NonNull ImageDecoder.Source source) {
-//                        ColorSpace colorSpace1 = info.getColorSpace();
-//                        colorSpace1.getName();
-//                    }
-//                });
-//            }
-
-            // 5. Read focal length
-            String focalLength = exifInterface.getAttribute(ExifInterface.TAG_FOCAL_LENGTH);
-            SLogs.d(TAG, "ExifData", "Focal length: " + focalLength);
-            if (!TextUtils.isEmpty(focalLength)) {
-                exifMap.put("_focal_length", focalLength);
-            }
-
-            // 6. Read aperture value
-            String apertureValue = exifInterface.getAttribute(ExifInterface.TAG_APERTURE_VALUE);
-            SLogs.d(TAG, "ExifData", "Aperture value: " + apertureValue);
-            if (!TextUtils.isEmpty(apertureValue)) {
-                exifMap.put("_aperture_value", apertureValue);
-            }
-
-            // 7. Read f-number
-            String fNumber = exifInterface.getAttribute(ExifInterface.TAG_F_NUMBER);
-            SLogs.d(TAG, "ExifData", "F-number: " + fNumber);
-            if (!TextUtils.isEmpty(fNumber)) {
-                try {
-                    double fDouble = Double.parseDouble(fNumber);
-                    exifMap.put("_f_nubmer", String.format(Locale.getDefault(), "%.2f", fDouble));
-                } catch (NumberFormatException e) {
-                    SLogs.d(TAG, "ExifData", "invalid f-number: " + fNumber);
-                }
-            }
-
-            // 8. Read exposure time
-            String exposureTime = exifInterface.getAttribute(ExifInterface.TAG_EXPOSURE_TIME);
-            SLogs.d(TAG, "ExifData", "Exposure time: " + exposureTime);
-            if (!TextUtils.isEmpty(exposureTime)) {
-                try {
-                    double exposureValue = Double.parseDouble(exposureTime);
-
-                    String formattedExposureTime;
-                    if (exposureValue < 1.0) {
-                        double reciprocal = 1.0 / exposureValue;
-                        long roundedReciprocal = Math.round(reciprocal);
-                        formattedExposureTime = "1/" + roundedReciprocal;
-                    } else {
-                        formattedExposureTime = String.format(Locale.getDefault(), "%.2f sec", exposureValue);
-                    }
-
-                    SLogs.d(TAG, "ExifData", "Formatted Exposure Time: " + formattedExposureTime);
-                    exifMap.put("_exposure_time", formattedExposureTime);
-                } catch (NumberFormatException e) {
-                    SLogs.d(TAG, "ExifData", "invalid exposure time: " + exposureTime);
-                }
-            }
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-
-        return exifMap;
     }
 
     private String getMapContent(HashMap<String, String> map, String key) {
@@ -1022,7 +815,7 @@ public class PhotoFragment extends BaseFragment {
         return value;
     }
 
-    private void addTextView(HashMap<String, String> map) throws Exception {
+    private void addTextView(HashMap<String, String> map) {
         if (map == null || map.isEmpty()) {
             return;
         }
@@ -1123,7 +916,7 @@ public class PhotoFragment extends BaseFragment {
         vl.leftMargin = Constants.DP.DP_16;
         vl.rightMargin = Constants.DP.DP_16;
 
-        binding.bottomDetailsContainer.addView(exifBinding.getRoot(), vl);
+        details.bottomDetailsContainer.addView(exifBinding.getRoot(), vl);
     }
 
 
