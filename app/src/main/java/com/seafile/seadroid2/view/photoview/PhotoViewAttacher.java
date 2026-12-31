@@ -32,8 +32,6 @@ import android.widget.ImageView;
 import android.widget.ImageView.ScaleType;
 import android.widget.OverScroller;
 
-import androidx.annotation.VisibleForTesting;
-
 /**
  * The component of {@link PhotoView} which does the work allowing for zooming, scaling, panning, etc.
  * It is made public in case you need to subclass something other than AppCompatImageView and still
@@ -93,6 +91,7 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
     private OnViewActionEndListener mOnViewActionEndListener;
 
     private FlingRunnable mCurrentFlingRunnable;
+    private AnimatedZoomRunnable mCurrentZoomRunnable;
     private int mHorizontalScrollEdge = HORIZONTAL_EDGE_BOTH;
     private int mVerticalScrollEdge = VERTICAL_EDGE_BOTH;
     private float mBaseRotation;
@@ -103,6 +102,30 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
     private float mTotalDragX;
     private float mTotalDragY;
     private ScrollDirection mScrollDirection = ScrollDirection.NONE;
+    private boolean mVerticalDragLocked;
+    private boolean mSuppressNextFling;
+
+    private boolean dispatchVerticalDrag(float dy) {
+        if (mVerticalDragLocked) {
+            if (mOnViewDragListener != null && dy != 0f) {
+                mOnViewDragListener.onVerticalDrag(dy < 0f ? ScrollDirection.UP : ScrollDirection.DOWN, 0, dy);
+            }
+            return true;
+        }
+        if (mOnViewDragListener == null) {
+            return false;
+        }
+        boolean eligible = (mVerticalScrollEdge == VERTICAL_EDGE_BOTH && (dy < -1f || dy >= 1f))
+                || (mVerticalScrollEdge == VERTICAL_EDGE_BOTTOM && dy < -1f);
+        if (!eligible) {
+            return false;
+        }
+        if (mOnViewDragListener.onVerticalDrag(dy < 0f ? ScrollDirection.UP : ScrollDirection.DOWN, 0, dy)) {
+            mVerticalDragLocked = true;
+            return true;
+        }
+        return false;
+    }
 
     public void setOnViewActionEndListener(OnViewActionEndListener listener) {
         mOnViewActionEndListener = listener;
@@ -113,6 +136,17 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
         mScrollDirection = ScrollDirection.NONE;
     }
 
+    private void applyScale(float scaleFactor, float focusX, float focusY, float dx, float dy) {
+        if (getScale() < mMaxScale || scaleFactor < 1f) {
+            if (mScaleChangeListener != null) {
+                mScaleChangeListener.onScaleChange(scaleFactor, focusX, focusY);
+            }
+            mSuppMatrix.postScale(scaleFactor, scaleFactor, focusX, focusY);
+            mSuppMatrix.postTranslate(dx, dy);
+            checkAndDisplayMatrix();
+        }
+    }
+
     private final OnGestureListener onGestureListener = new OnGestureListener() {
         @Override
         public void onDrag(float dx, float dy) {
@@ -120,7 +154,34 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
             if (mScaleDragDetector.isScaling()) {
                 return; // Do not drag if we are already scaling
             }
+            cancelZoomAnimation();
 
+            ViewParent parent = mImageView.getParent();
+            if (mVerticalDragLocked) {
+                if (parent != null) {
+                    parent.requestDisallowInterceptTouchEvent(true);
+                }
+                dispatchVerticalDrag(dy);
+                return;
+            }
+
+            mTotalDragX += Math.abs(dx);
+            mTotalDragY += Math.abs(dy);
+            // Determine the direction once the accumulated drag exceeds the threshold
+            if (mScrollDirection == ScrollDirection.NONE) {
+                float distance = (float) Math.sqrt(mTotalDragX * mTotalDragX + mTotalDragY * mTotalDragY);
+                if (distance >= mScaleDragDetector.getTouchSlop()) {
+                    mScrollDirection = (mTotalDragX > mTotalDragY) ? ScrollDirection.HORIZONTAL : ScrollDirection.VERTICAL;
+                }
+            }
+
+            if (mAllowParentInterceptOnEdge && !mScaleDragDetector.isScaling() && !mBlockParentIntercept
+                    && mScrollDirection == ScrollDirection.VERTICAL && dispatchVerticalDrag(dy)) {
+                if (parent != null) {
+                    parent.requestDisallowInterceptTouchEvent(true);
+                }
+                return;
+            }
 
             mSuppMatrix.postTranslate(dx, dy);
             checkAndDisplayMatrix();
@@ -134,71 +195,32 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
              * on, and the direction of the scroll (i.e. if we're pulling against
              * the edge, aka 'overscrolling', let the parent take over).
              */
-            ViewParent parent = mImageView.getParent();
             if (parent == null) {
                 return;
             }
 
-
-            mTotalDragX += Math.abs(dx);
-            mTotalDragY += Math.abs(dy);
-            // Determine the direction once the accumulated drag exceeds the threshold
-            if (mScrollDirection == ScrollDirection.NONE) {
-                float distance = (float) Math.sqrt(mTotalDragX * mTotalDragX + mTotalDragY * mTotalDragY);
-                if (distance >= mScaleDragDetector.getTouchSlop()) {
-                    mScrollDirection = (mTotalDragX > mTotalDragY) ? ScrollDirection.HORIZONTAL : ScrollDirection.VERTICAL;
+            if (mAllowParentInterceptOnEdge && !mScaleDragDetector.isScaling() && !mBlockParentIntercept
+                    && mScrollDirection == ScrollDirection.HORIZONTAL) {
+                if (mHorizontalScrollEdge == HORIZONTAL_EDGE_LEFT && dx > 1f) {
+                    parent.requestDisallowInterceptTouchEvent(false);
+                } else if (mHorizontalScrollEdge == HORIZONTAL_EDGE_LEFT && dx >= -1f) {
+                    parent.requestDisallowInterceptTouchEvent(true);
+                } else if (mHorizontalScrollEdge == HORIZONTAL_EDGE_RIGHT && dx > 1f) {
+                    parent.requestDisallowInterceptTouchEvent(true);
+                } else if (mHorizontalScrollEdge == HORIZONTAL_EDGE_RIGHT && dx < -1f) {
+                    parent.requestDisallowInterceptTouchEvent(false);
+                } else {
+                    parent.requestDisallowInterceptTouchEvent(false);
                 }
             }
-
-            if (mAllowParentInterceptOnEdge && !mScaleDragDetector.isScaling() && !mBlockParentIntercept) {
-
-                if (mScrollDirection == ScrollDirection.HORIZONTAL) { // Horizontal drag
-                    if (mHorizontalScrollEdge == HORIZONTAL_EDGE_LEFT && dx > 1f) {
-                        parent.requestDisallowInterceptTouchEvent(false);
-                    } else if (mHorizontalScrollEdge == HORIZONTAL_EDGE_LEFT && dx >= -1f) {
-                        parent.requestDisallowInterceptTouchEvent(true);
-                    } else if (mHorizontalScrollEdge == HORIZONTAL_EDGE_RIGHT && dx > 1f) {
-                        parent.requestDisallowInterceptTouchEvent(true);
-                    } else if (mHorizontalScrollEdge == HORIZONTAL_EDGE_RIGHT && dx < -1f) {
-                        parent.requestDisallowInterceptTouchEvent(false);
-                    } else {
-                        parent.requestDisallowInterceptTouchEvent(false);
-                    }
-                } else if (mScrollDirection == ScrollDirection.VERTICAL) { // Vertical drag
-                    if (mVerticalScrollEdge == VERTICAL_EDGE_TOP && dy < -1f) {
-                        //on the top edge, continue scroll up
-
-                    } else if (mVerticalScrollEdge == VERTICAL_EDGE_TOP && dy >= 1f) {
-                        //on the top edge, continue scroll down
-
-                    } else if (mVerticalScrollEdge == VERTICAL_EDGE_BOTH && dy < -1f) {
-                        //on the top and bottom edge, continue scroll up
-                        if (mOnViewDragListener != null) {
-                            mOnViewDragListener.onDrag(ScrollDirection.UP, 0, dy);
-                        }
-                    } else if (mVerticalScrollEdge == VERTICAL_EDGE_BOTH && dy >= 1f) {
-                        //on the top and bottom edge, continue scroll up
-                        if (mOnViewDragListener != null) {
-                            mOnViewDragListener.onDrag(ScrollDirection.DOWN, 0, dy);
-                        }
-                    } else if (mVerticalScrollEdge == VERTICAL_EDGE_BOTTOM && dy < -1f) {
-                        //on the bottom edge, continue scroll up
-                        if (mOnViewDragListener != null) {
-                            mOnViewDragListener.onDrag(ScrollDirection.UP, 0, dy);
-                        }
-                    } else if (mVerticalScrollEdge == VERTICAL_EDGE_BOTTOM && dy >= 1f) {
-                        //on the bottom edge, continue scroll down
-
-                    }
-                }
-
-            }
-
-
         }
 
         @Override
         public void onFling(float startX, float startY, float velocityX, float velocityY) {
+            if (mSuppressNextFling || mVerticalDragLocked) {
+                return;
+            }
+            cancelZoomAnimation();
             mCurrentFlingRunnable = new FlingRunnable(mImageView.getContext());
             mCurrentFlingRunnable.fling(getImageViewWidth(mImageView), getImageViewHeight(mImageView), (int) velocityX, (int) velocityY);
             mImageView.post(mCurrentFlingRunnable);
@@ -211,18 +233,14 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
 
         @Override
         public void onScale(float scaleFactor, float focusX, float focusY, float dx, float dy) {
-            if (getScale() < mMaxScale || scaleFactor < 1f) {
-                if (mScaleChangeListener != null) {
-                    mScaleChangeListener.onScaleChange(scaleFactor, focusX, focusY);
-                }
-                mSuppMatrix.postScale(scaleFactor, scaleFactor, focusX, focusY);
-                mSuppMatrix.postTranslate(dx, dy);
-                checkAndDisplayMatrix();
+            if (mVerticalDragLocked) {
+                return;
             }
+            cancelZoomAnimation();
+            applyScale(scaleFactor, focusX, focusY, dx, dy);
         }
     };
 
-    @VisibleForTesting
     public static float nextDoubleTapScale(float scale, float min, float mid, float max) {
         // Matrix multiplication can leave the final animation frame a few ULPs below its target.
         if (scale < mid - ZOOM_TOLERANCE_ULPS * Math.ulp(mid)) {
@@ -238,6 +256,20 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
         mImageView = imageView;
         imageView.setOnTouchListener(this);
         imageView.addOnLayoutChangeListener(this);
+        imageView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                cancelZoomAnimation();
+                cancelFling();
+                mVerticalDragLocked = false;
+                mSuppressNextFling = false;
+                reset();
+            }
+        });
         if (imageView.isInEditMode()) {
             return;
         }
@@ -304,7 +336,11 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
             @Override
             public boolean onDoubleTap(MotionEvent ev) {
                 try {
-                    float target = nextDoubleTapScale(getScale(), getMinimumScale(), getMediumScale(), getMaximumScale());
+                    float referenceScale = mCurrentZoomRunnable != null && !mCurrentZoomRunnable.mCancelled
+                            ? mCurrentZoomRunnable.mZoomEnd
+                            : getScale();
+                    float target = nextDoubleTapScale(referenceScale,
+                            getMinimumScale(), getMediumScale(), getMaximumScale());
                     setScale(target, ev.getX(), ev.getY(), true);
                 } catch (ArrayIndexOutOfBoundsException e) {
                     // Can sometimes happen when getX() and getY() is called
@@ -344,6 +380,7 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
         if (mImageView.getDrawable() == null) {
             return false;
         }
+        cancelZoomAnimation();
         mSuppMatrix.set(finalMatrix);
         checkAndDisplayMatrix();
         return true;
@@ -357,11 +394,13 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
     }
 
     public void setRotationTo(float degrees) {
+        cancelZoomAnimation();
         mSuppMatrix.setRotate(degrees % 360);
         checkAndDisplayMatrix();
     }
 
     public void setRotationBy(float degrees) {
+        cancelZoomAnimation();
         mSuppMatrix.postRotate(degrees % 360);
         checkAndDisplayMatrix();
     }
@@ -399,9 +438,10 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
     @Override
     public boolean onTouch(View v, MotionEvent ev) {
         boolean handled = false;
+        final int action = ev.getActionMasked();
         if (mZoomEnabled && Util.hasDrawable((ImageView) v)) {
 
-            switch (ev.getAction()) {
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     ViewParent parent = v.getParent();
 
@@ -414,13 +454,22 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
                     // If we're flinging, and the user presses down, cancel
                     // fling
                     cancelFling();
+                    mVerticalDragLocked = false;
+                    mSuppressNextFling = false;
 
                     break;
                 case MotionEvent.ACTION_CANCEL:
                 case MotionEvent.ACTION_UP:
+                    boolean wasExternalDrag = mVerticalDragLocked;
+                    mVerticalDragLocked = false;
+                    mSuppressNextFling = wasExternalDrag;
 
                     if (mOnViewActionEndListener != null) {
-                        mOnViewActionEndListener.onEnd();
+                        if (action == MotionEvent.ACTION_CANCEL) {
+                            mOnViewActionEndListener.onCancel();
+                        } else {
+                            mOnViewActionEndListener.onEnd();
+                        }
                     }
 
                     reset();
@@ -430,15 +479,15 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
                     if (getScale() < mMinScale) {
                         RectF rect = getDisplayRect();
                         if (rect != null) {
-                            v.post(new AnimatedZoomRunnable(getScale(), mMinScale,
-                                    rect.centerX(), rect.centerY()));
+                            startZoomAnimation(getScale(), mMinScale,
+                                    rect.centerX(), rect.centerY());
                             handled = true;
                         }
                     } else if (getScale() > mMaxScale) {
                         RectF rect = getDisplayRect();
                         if (rect != null) {
-                            v.post(new AnimatedZoomRunnable(getScale(), mMaxScale,
-                                    rect.centerX(), rect.centerY()));
+                            startZoomAnimation(getScale(), mMaxScale,
+                                    rect.centerX(), rect.centerY());
                             handled = true;
                         }
                     }
@@ -454,9 +503,24 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
                 boolean didntDrag = !wasDragging && !mScaleDragDetector.isDragging();
                 mBlockParentIntercept = didntScale && didntDrag;
             }
+            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) {
+                mSuppressNextFling = false;
+            }
             // Check to see if the user double tapped
             if (mGestureDetector != null && mGestureDetector.onTouchEvent(ev)) {
                 handled = true;
+            }
+        } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) {
+            boolean wasExternalDrag = mVerticalDragLocked;
+            mVerticalDragLocked = false;
+            mSuppressNextFling = false;
+            reset();
+            if (wasExternalDrag && mOnViewActionEndListener != null) {
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    mOnViewActionEndListener.onCancel();
+                } else {
+                    mOnViewActionEndListener.onEnd();
+                }
             }
         }
 
@@ -541,9 +605,9 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
             throw new IllegalArgumentException("Scale must be within the range of minScale and maxScale");
         }
         if (animate) {
-            mImageView.post(new AnimatedZoomRunnable(getScale(), scale,
-                    focalX, focalY));
+            startZoomAnimation(getScale(), scale, focalX, focalY);
         } else {
+            cancelZoomAnimation();
             mSuppMatrix.setScale(scale, scale, focalX, focalY);
             checkAndDisplayMatrix();
         }
@@ -630,6 +694,9 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
      * Resets the Matrix back to FIT_CENTER, and then displays its contents
      */
     private void resetMatrix() {
+        cancelZoomAnimation();
+        mVerticalDragLocked = false;
+        mSuppressNextFling = false;
         mSuppMatrix.reset();
         setRotationBy(mBaseRotation);
         setImageViewMatrix(getDrawMatrix());
@@ -801,8 +868,24 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
     private void cancelFling() {
         if (mCurrentFlingRunnable != null) {
             mCurrentFlingRunnable.cancelFling();
+            mImageView.removeCallbacks(mCurrentFlingRunnable);
             mCurrentFlingRunnable = null;
         }
+    }
+
+    private void cancelZoomAnimation() {
+        if (mCurrentZoomRunnable != null) {
+            mCurrentZoomRunnable.mCancelled = true;
+            mImageView.removeCallbacks(mCurrentZoomRunnable);
+            mCurrentZoomRunnable = null;
+        }
+    }
+
+    private void startZoomAnimation(float currentZoom, float targetZoom, float focalX, float focalY) {
+        cancelZoomAnimation();
+        AnimatedZoomRunnable runnable = new AnimatedZoomRunnable(currentZoom, targetZoom, focalX, focalY);
+        mCurrentZoomRunnable = runnable;
+        mImageView.post(runnable);
     }
 
     private class AnimatedZoomRunnable implements Runnable {
@@ -810,6 +893,7 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
         private final float mFocalX, mFocalY;
         private final long mStartTime;
         private final float mZoomStart, mZoomEnd;
+        private boolean mCancelled;
 
         public AnimatedZoomRunnable(final float currentZoom, final float targetZoom,
                                     final float focalX, final float focalY) {
@@ -822,19 +906,32 @@ public class PhotoViewAttacher implements View.OnTouchListener, View.OnLayoutCha
 
         @Override
         public void run() {
+            if (mCancelled || mCurrentZoomRunnable != this) {
+                return;
+            }
             float t = interpolate();
             float scale = mZoomStart + t * (mZoomEnd - mZoomStart);
-            float deltaScale = scale / getScale();
-            onGestureListener.onScale(deltaScale, mFocalX, mFocalY);
+            float current = getScale();
+            if (current > 0f) {
+                applyScale(scale / current, mFocalX, mFocalY, 0, 0);
+            }
+            if (mCancelled || mCurrentZoomRunnable != this) {
+                return;
+            }
             // We haven't hit our target scale yet, so post ourselves again
             if (t < 1f) {
                 Compat.postOnAnimation(mImageView, this);
+            } else {
+                mCurrentZoomRunnable = null;
             }
         }
 
         private float interpolate() {
+            if (mZoomDuration <= 0) {
+                return 1f;
+            }
             float t = 1f * (SystemClock.uptimeMillis() - mStartTime) / mZoomDuration;
-            t = Math.min(1f, t);
+            t = Math.min(1f, Math.max(0f, t));
             t = mInterpolator.getInterpolation(t);
             return t;
         }

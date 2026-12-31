@@ -17,6 +17,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.Toolbar;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
@@ -60,11 +61,11 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
     private static final String KEY_CURRENT_PAGE = "current_page";
     private static final String KEY_COPY_NAME = "pending_copy_name";
     private static final String KEY_COPY_ACCOUNT = "pending_copy_account";
+    private static final String KEY_DELETED_UIDS = "deleted_uids";
     private static final String DELETE_RESULT = "preview_delete";
     private String pendingCopyName;
     private String pendingCopyAccount;
     private int initialPage;
-    private PhotoViewport initialViewport;
     public static int actionbarHeight = -1;
 
     /**
@@ -123,6 +124,21 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
     }
 
 
+    @Nullable
+    static String viewportKey(@Nullable DirentModel dirent) {
+        if (dirent == null) {
+            return null;
+        }
+        if (dirent.uid != null && !dirent.uid.isEmpty()) {
+            return dirent.uid;
+        }
+        if (dirent.repo_id != null && !dirent.repo_id.isEmpty()
+                && dirent.full_path != null && !dirent.full_path.isEmpty()) {
+            return dirent.repo_id + ":" + dirent.full_path;
+        }
+        return dirent.name;
+    }
+
     @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
@@ -132,10 +148,13 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         // A second recreation can happen before the directory has loaded.
         outState.putString("name", selected == null ? name : selected.name);
         outState.putInt(KEY_CURRENT_PAGE, selected == null ? initialPage : binding.pager.getCurrentItem());
-        PhotoViewport viewport = pagerAdapter == null ? initialViewport
-                : pagerAdapter.captureViewport(binding.pager.getCurrentItem());
-        if (viewport != null) {
-            viewport.save(outState);
+        if (pagerAdapter != null) {
+            pagerAdapter.captureAttachedViewports();
+        }
+        getViewModel().saveViewports(outState);
+        ArrayList<String> deleted = getViewModel().getDeletedUids();
+        if (!deleted.isEmpty()) {
+            outState.putStringArrayList(KEY_DELETED_UIDS, deleted);
         }
     }
 
@@ -262,7 +281,8 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         if (savedInstanceState != null) {
             name = savedInstanceState.getString("name", name);
             initialPage = savedInstanceState.getInt(KEY_CURRENT_PAGE, 0);
-            initialViewport = PhotoViewport.read(savedInstanceState);
+            getViewModel().restoreViewports(savedInstanceState);
+            getViewModel().restoreDeletedUids(savedInstanceState.getStringArrayList(KEY_DELETED_UIDS));
             pendingCopyName = savedInstanceState.getString(KEY_COPY_NAME);
             pendingCopyAccount = savedInstanceState.getString(KEY_COPY_ACCOUNT);
 
@@ -430,6 +450,14 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
                         suppressThumbnailScroll = false;
                     }
                 }
+
+                @Override
+                public void onDragInterruptedWithoutScroll() {
+                    if (pagerAdapter == null || pagerAdapter.getItemCount() == 0) {
+                        return;
+                    }
+                    getCenterScaleLayoutManager().scrollToPositionWithCenter(binding.pager.getCurrentItem());
+                }
             });
         }
         return decorationManager;
@@ -461,12 +489,11 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         getViewModel().applyStarredStates(direntList);
 
         int page = resolvePage(direntList, name, initialPage);
-        // A fallback page after deletion belongs to a different image.
-        PhotoViewport viewport = Objects.equals(direntList.get(page).name, name) ? initialViewport : null;
         String serverUrl = getServerUrl();
         pagerAdapter = new PhotoPagerAdapter<>(this, direntList,
-                image -> PhotoFragment.newInstance(serverUrl, image), page, viewport);
-        initialViewport = null;
+                image -> PhotoFragment.newInstance(serverUrl, image),
+                (id, image) -> viewportKey(image),
+                getViewModel());
 
         thumbnailAdapter = new ThumbnailAdapter(pagerAdapter.pages(), GlideApp.with(this),
                 ThumbnailUtils.forPreview(serverUrl, SupportAccountManager.getInstance().getCurrentServerInfo()),
@@ -705,6 +732,7 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         setResult(RESULT_OK);
         // The result can precede the asynchronous directory reload after recreation.
         getViewModel().markDeleted(uid);
+        getViewModel().removeViewport(uid);
         if (pagerAdapter == null) {
             return;
         }

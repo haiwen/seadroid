@@ -11,23 +11,24 @@ import androidx.viewpager2.adapter.FragmentStateAdapter;
 import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 final class PhotoPagerAdapter<T> extends FragmentStateAdapter {
     private final FragmentManager fragmentManager;
     private final Function<T, PhotoFragment> createPhoto;
+    private final BiFunction<Integer, T, String> keyForItem;
+    private final ImagePreviewViewModel viewModel;
     private final Pages<T> pages;
-    private final long initialId;
-    private PhotoViewport pendingViewport;
 
     PhotoPagerAdapter(FragmentActivity activity, List<T> images, Function<T, PhotoFragment> createPhoto,
-                      int initialPage, @Nullable PhotoViewport viewport) {
+                      BiFunction<Integer, T, String> keyForItem, ImagePreviewViewModel viewModel) {
         super(activity);
         fragmentManager = activity.getSupportFragmentManager();
         this.createPhoto = createPhoto;
+        this.keyForItem = keyForItem;
+        this.viewModel = viewModel;
         pages = new Pages<>(images);
-        initialId = pages.idAt(initialPage);
-        pendingViewport = viewport;
     }
 
     // The pager saves no adapter state. Remove auto-restored fragments before
@@ -45,12 +46,19 @@ final class PhotoPagerAdapter<T> extends FragmentStateAdapter {
     @NonNull
     @Override
     public PhotoFragment createFragment(int position) {
-        PhotoFragment fragment = createPhoto.apply(pages.get(position));
-        if (pendingViewport != null && getItemId(position) == initialId) {
-            fragment.restoreViewport(pendingViewport);
-            pendingViewport = null;
+        T item = pages.get(position);
+        String key = keyAt(position);
+        PhotoFragment fragment = createPhoto.apply(item);
+        fragment.setViewportKey(key);
+        PhotoViewport viewport = viewModel.getViewport(key);
+        if (viewport != null) {
+            fragment.restoreViewport(viewport);
         }
         return fragment;
+    }
+
+    private String keyAt(int position) {
+        return keyForItem.apply(pages.idAt(position), pages.get(position));
     }
 
     @Override
@@ -87,16 +95,15 @@ final class PhotoPagerAdapter<T> extends FragmentStateAdapter {
         return fragment instanceof PhotoFragment photo && photo.isAdded() ? photo : null;
     }
 
-    @Nullable
-    PhotoViewport captureViewport(int position) {
-        if (position < 0 || position >= getItemCount()) {
-            return null;
+    void captureAttachedViewports() {
+        for (Fragment fragment : fragmentManager.getFragments()) {
+            if (fragment instanceof PhotoFragment photo && photo.isAdded()) {
+                String key = photo.getViewportKey();
+                if (key != null) {
+                    viewModel.saveViewport(key, photo.captureViewport());
+                }
+            }
         }
-        PhotoFragment current = attachedPhoto(position);
-        if (current != null) {
-            return current.captureViewport();
-        }
-        return getItemId(position) == initialId ? pendingViewport : null;
     }
 
     // Each adapter owns one directory snapshot. Original indices are unique within it,

@@ -31,19 +31,19 @@ public class OnlyImagePreviewActivity extends BaseActivityWithVM<ImagePreviewVie
         context.startActivity(intent);
     }
 
+    static String viewportKey(int index, @Nullable String url) {
+        return index + ":" + (url == null ? "" : url);
+    }
+
     @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
-        if (adapter == null) {
-            return;
+        if (adapter != null) {
+            adapter.captureAttachedViewports();
+            // The original intent already owns the URLs, including after process recreation.
+            outState.putInt(KEY_POSITION, binding.pager.getCurrentItem());
         }
-        // The original intent already owns the URLs, including after process recreation.
-        int page = binding.pager.getCurrentItem();
-        outState.putInt(KEY_POSITION, page);
-        PhotoViewport viewport = adapter.captureViewport(page);
-        if (viewport != null) {
-            viewport.save(outState);
-        }
+        getViewModel().saveViewports(outState);
     }
 
     @Override
@@ -62,15 +62,14 @@ public class OnlyImagePreviewActivity extends BaseActivityWithVM<ImagePreviewVie
         BarUtils.setStatusBarVisibility(this, false);
 
         int position = intent.getIntExtra(KEY_POSITION, 0);
-        PhotoViewport viewport = null;
         if (savedInstanceState != null) {
             PhotoPagerAdapter.removeRestoredPhotos(getSupportFragmentManager());
             position = savedInstanceState.getInt(KEY_POSITION, position);
-            viewport = PhotoViewport.read(savedInstanceState);
+            getViewModel().restoreViewports(savedInstanceState);
         }
         int page = Math.max(0, Math.min(position, urls.size() - 1));
         adapter = new PhotoPagerAdapter<>(this, urls, PhotoFragment::newInstance,
-                page, page == position ? viewport : null);
+                OnlyImagePreviewActivity::viewportKey, getViewModel());
         binding.pager.setSaveEnabled(false);
         binding.pager.setAdapter(adapter);
         binding.pager.setCurrentItem(page, false);

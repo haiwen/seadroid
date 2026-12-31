@@ -81,7 +81,8 @@
         android:id="@+id/bottom_layout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bar_background_color">
+        android:background="@color/bar_background_color"
+        android:visibility="gone">
 
         <ViewStub
             android:id="@+id/detail_stub"

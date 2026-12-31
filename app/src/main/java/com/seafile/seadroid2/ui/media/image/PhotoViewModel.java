@@ -14,6 +14,7 @@ import com.seafile.seadroid2.framework.datastore.DataManager;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.FileCacheStatusEntity;
+import com.seafile.seadroid2.framework.db.entities.RepoModel;
 import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.sdoc.FileProfileConfigModel;
@@ -28,9 +29,11 @@ import com.seafile.seadroid2.ui.file.FileService;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.reactivex.Single;
 import io.reactivex.schedulers.Schedulers;
@@ -391,7 +394,7 @@ public class PhotoViewModel extends BaseViewModel {
     }
 
     // Each fragment owns one immutable photo. Recreated views observe the same result.
-    void loadPhoto(String repoId, String fullPath, boolean retry) {
+    void loadPhoto(String repoId, @Nullable String repoName, String fullPath, boolean retry) {
         if (loadingPhoto || (!retry && _downloadedUrlLiveData.getValue() != null)) {
             return;
         }
@@ -406,13 +409,41 @@ public class PhotoViewModel extends BaseViewModel {
             getSeafExceptionLiveData().setValue(SeafException.NETWORK_EXCEPTION);
             return;
         }
-        Single<List<DirentModel>> entries = AppDatabase.getInstance().direntDao().getListByFullPathAsync(repoId, fullPath);
-        Single<File> photo = entries.flatMap(items -> {
-            String account = http.getAccount().getSignature();
-            DirentModel item = items.stream()
-                    .filter(entry -> account.equals(entry.related_account))
-                    .findFirst()
-                    .orElseThrow(() -> SeafException.NOT_FOUND_EXCEPTION);
+        String account = http.getAccount().getSignature();
+        Single<DirentModel> resolvedDirent = AppDatabase.getInstance().direntDao()
+                .getListByFullPathForAccountAsync(repoId, fullPath, account)
+                .flatMap(items -> {
+                    DirentModel cached = items == null ? null : items.stream()
+                            .filter(entry -> entry != null && account.equals(entry.related_account))
+                            .findFirst()
+                            .orElse(null);
+                    if (cached != null) {
+                        if (TextUtils.isEmpty(cached.repo_name) && !TextUtils.isEmpty(repoName)) {
+                            cached.repo_name = repoName;
+                        }
+                        return Single.just(cached);
+                    }
+                    return http.execute(FileService.class)
+                            .getFileDetail(repoId, fullPath)
+                            .flatMap(detail -> {
+                                if (!TextUtils.isEmpty(detail.error_msg)) {
+                                    return Single.error(new SeafException(0, detail.error_msg));
+                                }
+                                Single<String> repoNameSingle = !TextUtils.isEmpty(repoName)
+                                        ? Single.just(repoName)
+                                        : resolveRepoName(account, repoId);
+                                return repoNameSingle.flatMap(resolvedRepoName -> {
+                                    DirentModel dirent = DirentModel.convertDetailModelToThis(
+                                            detail, fullPath, repoId, resolvedRepoName);
+                                    dirent.related_account = account;
+                                    return AppDatabase.getInstance().direntDao()
+                                            .insertAll(Collections.singletonList(dirent))
+                                            .andThen(Single.just(dirent));
+                                });
+                            });
+                });
+
+        Single<File> photo = resolvedDirent.flatMap(item -> {
             File destination = DataManager.getLocalFileCachePath(http.getAccount(), repoId, item.repo_name, fullPath);
             if (!retry && destination.isFile()) {
                 List<FileCacheStatusEntity> records = AppDatabase.getInstance().fileCacheStatusDAO()
@@ -434,6 +465,21 @@ public class PhotoViewModel extends BaseViewModel {
         });
     }
 
+    private Single<String> resolveRepoName(String account, String repoId) {
+        return AppDatabase.getInstance().repoDao().getRepoById(account, repoId)
+                .flatMap(repos -> repos.isEmpty()
+                        ? AppDatabase.getInstance().repoDao().getRepoById(repoId)
+                        : Single.just(repos))
+                .map(repos -> {
+                    for (RepoModel repo : repos) {
+                        if (repo != null && !TextUtils.isEmpty(repo.repo_name)) {
+                            return repo.repo_name;
+                        }
+                    }
+                    throw SeafException.NOT_FOUND_EXCEPTION;
+                });
+    }
+
     static boolean isCached(DirentModel item, FileCacheStatusEntity record, File destination) {
         long size = destination.length();
         return item.related_account != null && item.related_account.equals(record.related_account)
@@ -447,9 +493,21 @@ public class PhotoViewModel extends BaseViewModel {
             if (emitter.isDisposed()) {
                 return;
             }
+            Object commitLock = new Object();
+            AtomicBoolean cancelled = new AtomicBoolean();
             Request request = new Request.Builder().url(link).build();
             Call call = http.getSafeClient().getOkClient().newCall(request);
-            emitter.setCancellable(call::cancel);
+            Runnable cancel = () -> {
+                synchronized (commitLock) {
+                    cancelled.set(true);
+                }
+                call.cancel();
+            };
+            emitter.setCancellable(cancel::run);
+            if (emitter.isDisposed()) {
+                cancel.run();
+                return;
+            }
             try (Response response = call.execute()) {
                 ResponseBody body = response.body();
                 if (!response.isSuccessful() || body == null) {
@@ -457,9 +515,9 @@ public class PhotoViewModel extends BaseViewModel {
                     return;
                 }
                 long expected = expectedDownloadSize(body.contentLength());
-                String checksum = PhotoDownload.save(body.byteStream(), expected, DataManager.createTempFile(),
-                        destination, emitter::isDisposed);
-                AppDatabase.getInstance().fileCacheStatusDAO().insert(getSaveEntity(item, destination, checksum));
+                PhotoDownload.save(body.byteStream(), expected, destination, commitLock, cancelled::get,
+                        checksum -> AppDatabase.getInstance().fileCacheStatusDAO()
+                                .insert(getSaveEntity(item, destination, checksum)));
                 emitter.onSuccess(destination);
             } catch (IOException e) {
                 emitter.tryOnError(e);

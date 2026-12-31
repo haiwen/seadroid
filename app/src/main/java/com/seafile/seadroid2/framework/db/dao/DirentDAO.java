@@ -40,11 +40,17 @@ public interface DirentDAO {
     @Query("select * from dirents where type='file' and parent_dir = :parent_dir and repo_id = :repo_id")
     Single<List<DirentModel>> getFileListByParentPath(String repo_id, String parent_dir);
 
+    @Query("select * from dirents where type='file' and parent_dir = :parent_dir and repo_id = :repo_id and related_account = :related_account")
+    Single<List<DirentModel>> getFileListByParentPathForAccount(String repo_id, String parent_dir, String related_account);
+
     /**
      * get special one by full_path
      */
     @Query("select * from dirents where full_path = :full_path and repo_id = :repo_id")
     Single<List<DirentModel>> getListByFullPathAsync(String repo_id, String full_path);
+
+    @Query("select * from dirents where full_path = :full_path and repo_id = :repo_id and related_account = :related_account")
+    Single<List<DirentModel>> getListByFullPathForAccountAsync(String repo_id, String full_path, String related_account);
 
     @Query("select * from dirents where full_path = :full_path and repo_id = :repo_id limit 1")
     List<DirentModel> getListByFullPathSync(String repo_id, String full_path);
@@ -72,6 +78,12 @@ public interface DirentDAO {
 
     @Query("DELETE FROM dirents where parent_dir = :parent_dir and repo_id = :repo_id")
     void deleteAllByParentPathSync(String repo_id, String parent_dir);
+
+    @Query("DELETE FROM dirents WHERE uid = :uid AND related_account = :relatedAccount")
+    Completable deleteByUidAndAccount(String uid, String relatedAccount);
+
+    @Query("UPDATE dirents SET starred = :starred WHERE related_account = :relatedAccount AND repo_id = :repoId AND full_path = :fullPath")
+    Completable updateStarredByPath(String relatedAccount, String repoId, String fullPath, boolean starred);
 
     @Delete()
     void delete(DirentModel direntModel);

@@ -1,8 +1,11 @@
 package com.seafile.seadroid2.ui.media.image;
 
+import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Pair;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.MutableLiveData;
 
 import com.blankj.utilcode.util.CollectionUtils;
@@ -11,9 +14,9 @@ import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.RepoModel;
+import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.ResultModel;
-import com.seafile.seadroid2.framework.model.dirents.DirentFileModel;
 import com.seafile.seadroid2.framework.model.repo.Dirent2Model;
 import com.seafile.seadroid2.framework.util.ExceptionUtils;
 import com.seafile.seadroid2.framework.util.Toasts;
@@ -21,8 +24,10 @@ import com.seafile.seadroid2.framework.util.Utils;
 import com.seafile.seadroid2.ui.file.FileService;
 import com.seafile.seadroid2.ui.star.StarredService;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,11 +42,19 @@ import io.reactivex.functions.Function;
 import okhttp3.RequestBody;
 
 public class ImagePreviewViewModel extends BaseViewModel {
+    private static final int MAX_STORED_VIEWPORTS = 32;
     private final MutableLiveData<Boolean> toolbarVisible = new MutableLiveData<>(true);
     private final MutableLiveData<Pair<RepoModel, List<DirentModel>>> _repoAndListLiveData = new MutableLiveData<>();
     private final MutableLiveData<StarResult> starredLiveData = new MutableLiveData<>();
     private final Map<String, Boolean> starredStates = new HashMap<>();
     private final Set<String> deletedUids = new HashSet<>();
+    private final Map<String, PhotoViewport> viewports =
+            new LinkedHashMap<String, PhotoViewport>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, PhotoViewport> eldest) {
+                    return size() > MAX_STORED_VIEWPORTS;
+                }
+            };
 
     MutableLiveData<Boolean> getToolbarVisible() {
         return toolbarVisible;
@@ -51,12 +64,59 @@ public class ImagePreviewViewModel extends BaseViewModel {
         toolbarVisible.setValue(!Boolean.TRUE.equals(toolbarVisible.getValue()));
     }
 
+    @Nullable
+    PhotoViewport getViewport(@Nullable String key) {
+        return key == null || key.isEmpty() ? null : viewports.get(key);
+    }
+
+    void saveViewport(@Nullable String key, @Nullable PhotoViewport viewport) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        if (viewport == null) {
+            viewports.remove(key);
+        } else {
+            viewports.put(key, viewport);
+        }
+    }
+
+    void removeViewport(@Nullable String key) {
+        if (key != null && !key.isEmpty()) {
+            viewports.remove(key);
+        }
+    }
+
+    void saveViewports(@NonNull Bundle outState) {
+        PhotoViewport.saveAll(viewports, outState);
+    }
+
+    void restoreViewports(@Nullable Bundle savedInstanceState) {
+        if (viewports.isEmpty()) {
+            PhotoViewport.restoreAll(savedInstanceState, viewports);
+        }
+    }
+
     void markDeleted(String uid) {
-        deletedUids.add(uid);
+        if (uid != null && !uid.isEmpty()) {
+            deletedUids.add(uid);
+        }
     }
 
     boolean isDeleted(DirentModel image) {
-        return deletedUids.contains(image.uid);
+        return image != null && deletedUids.contains(image.uid);
+    }
+
+    ArrayList<String> getDeletedUids() {
+        return new ArrayList<>(deletedUids);
+    }
+
+    void restoreDeletedUids(@Nullable List<String> uids) {
+        if (uids == null || uids.isEmpty()) {
+            return;
+        }
+        for (String uid : uids) {
+            markDeleted(uid);
+        }
     }
 
     private static String starKey(String repoId, String path) {
@@ -125,18 +185,31 @@ public class ImagePreviewViewModel extends BaseViewModel {
             return;
         }
 
+        HttpIO http = HttpManager.getCurrentLoggedHttp();
+        if (http == null) {
+            getRefreshLiveData().setValue(false);
+            getSeafExceptionLiveData().setValue(SeafException.NETWORK_EXCEPTION);
+            return;
+        }
+        String currentAccount = http.getAccount().getSignature();
+
         getRefreshLiveData().setValue(true);
 
         String fullPath = Utils.pathJoin(parentPath, name);
 
-
-        Single<List<RepoModel>> repoSingle = AppDatabase.getInstance().repoDao().getRepoById(repoId);
+        Single<List<RepoModel>> repoSingle = AppDatabase.getInstance().repoDao()
+                .getRepoById(currentAccount, repoId)
+                .flatMap(repos -> CollectionUtils.isEmpty(repos)
+                        ? AppDatabase.getInstance().repoDao().getRepoById(repoId)
+                        : Single.just(repos));
 
         Single<List<DirentModel>> direntSingle;
         if (isLoadOtherImagesInSameDirectory) {
-            direntSingle = AppDatabase.getInstance().direntDao().getFileListByParentPath(repoId, parentPath);
+            direntSingle = AppDatabase.getInstance().direntDao()
+                    .getFileListByParentPathForAccount(repoId, parentPath, currentAccount);
         } else {
-            direntSingle = AppDatabase.getInstance().direntDao().getListByFullPathAsync(repoId, fullPath);
+            direntSingle = AppDatabase.getInstance().direntDao()
+                    .getListByFullPathForAccountAsync(repoId, fullPath, currentAccount);
         }
 
         Single<Pair<RepoModel, List<DirentModel>>> single = Single.zip(repoSingle, direntSingle, new BiFunction<List<RepoModel>, List<DirentModel>, Pair<RepoModel, List<DirentModel>>>() {
@@ -145,14 +218,13 @@ public class ImagePreviewViewModel extends BaseViewModel {
                 if (CollectionUtils.isEmpty(repoModels)) {
                     throw SeafException.NOT_FOUND_EXCEPTION;
                 }
-
                 RepoModel repoModel = repoModels.get(0);
                 if (CollectionUtils.isEmpty(direntModels)) {
                     return new Pair<>(repoModel, null);
                 }
-
                 List<DirentModel> dirents = direntModels.stream()
-                        .filter(f -> Utils.isViewableImage(f.name))
+                        .filter(f -> f != null && currentAccount.equals(f.related_account)
+                                && f.name != null && Utils.isViewableImage(f.name))
                         .collect(Collectors.toList());
                 return new Pair<>(repoModel, dirents);
             }
@@ -162,34 +234,23 @@ public class ImagePreviewViewModel extends BaseViewModel {
                 if (!CollectionUtils.isEmpty(pair.second)) {
                     return Single.just(pair);
                 }
-
-                Single<DirentFileModel> detailSingle = HttpManager.getCurrentHttp()
-                        .execute(FileService.class)
+                String resolvedRepoName = !TextUtils.isEmpty(repoName) ? repoName : pair.first.repo_name;
+                return http.execute(FileService.class)
                         .getFileDetail(repoId, fullPath)
-                        .onErrorResumeNext(new Function<Throwable, SingleSource<? extends DirentFileModel>>() {
-                            @Override
-                            public SingleSource<? extends DirentFileModel> apply(Throwable throwable) throws Exception {
-                                SeafException seafException = ExceptionUtils.parseByThrowable(throwable);
-                                return Single.error(seafException);
+                        .onErrorResumeNext(throwable -> Single.error(ExceptionUtils.parseByThrowable(throwable)))
+                        .flatMap(direntFileModel -> {
+                            if (!TextUtils.isEmpty(direntFileModel.error_msg)) {
+                                return Single.error(new SeafException(0, direntFileModel.error_msg));
                             }
+                            DirentModel direntModel = DirentModel.convertDetailModelToThis(
+                                    direntFileModel, fullPath, repoId, resolvedRepoName);
+                            direntModel.related_account = currentAccount;
+                            List<DirentModel> dirents = CollectionUtils.newArrayList(direntModel);
+                            // Only the server fallback is missing from Room. Rewriting a cached
+                            // directory on every preview would replace every image row.
+                            return AppDatabase.getInstance().direntDao().insertAll(dirents)
+                                    .andThen(Single.just(new Pair<>(pair.first, dirents)));
                         });
-                return detailSingle.flatMap(new Function<DirentFileModel, SingleSource<Pair<RepoModel, List<DirentModel>>>>() {
-                    @Override
-                    public SingleSource<Pair<RepoModel, List<DirentModel>>> apply(DirentFileModel direntFileModel) throws Exception {
-                        if (!TextUtils.isEmpty(direntFileModel.error_msg)) {
-                            throw new SeafException(0, direntFileModel.error_msg);
-                        }
-
-                        DirentModel direntModel = DirentModel.convertDetailModelToThis(direntFileModel, fullPath, repoId, repoName);
-                        direntModel.related_account = pair.first.related_account;
-
-                        List<DirentModel> dirents = CollectionUtils.newArrayList(direntModel);
-                        // Only the server fallback is missing from Room. Rewriting a cached
-                        // directory on every preview would replace every image row.
-                        return AppDatabase.getInstance().direntDao().insertAll(dirents)
-                                .andThen(Single.just(new Pair<>(pair.first, dirents)));
-                    }
-                });
             }
         });
 
@@ -212,6 +273,12 @@ public class ImagePreviewViewModel extends BaseViewModel {
 
     //star
     public void star(String repoId, String path) {
+        HttpIO http = HttpManager.getCurrentLoggedHttp();
+        if (http == null) {
+            Toasts.show(SeafException.NETWORK_EXCEPTION.getMessage());
+            return;
+        }
+        String accountSignature = http.getAccount().getSignature();
         getRefreshLiveData().setValue(true);
 
         Map<String, String> requestDataMap = new HashMap<>();
@@ -219,9 +286,11 @@ public class ImagePreviewViewModel extends BaseViewModel {
         requestDataMap.put("path", path);
         Map<String, RequestBody> bodyMap = genRequestBody(requestDataMap);
 
-        Single<Dirent2Model> single = HttpManager.getCurrentHttp()
-                .execute(StarredService.class)
+        Single<Dirent2Model> single = http.execute(StarredService.class)
                 .star(bodyMap)
+                .flatMap(result -> AppDatabase.getInstance().direntDao()
+                        .updateStarredByPath(accountSignature, repoId, path, true)
+                        .andThen(Single.just(result)))
                 .delay(200, TimeUnit.MILLISECONDS);
         addSingleDisposable(single, new Consumer<Dirent2Model>() {
             @Override
@@ -243,11 +312,19 @@ public class ImagePreviewViewModel extends BaseViewModel {
     }
 
     public void unStar(String repoId, String path) {
+        HttpIO http = HttpManager.getCurrentLoggedHttp();
+        if (http == null) {
+            Toasts.show(SeafException.NETWORK_EXCEPTION.getMessage());
+            return;
+        }
+        String accountSignature = http.getAccount().getSignature();
         getRefreshLiveData().setValue(true);
 
-        Single<ResultModel> single = HttpManager.getCurrentHttp()
-                .execute(StarredService.class)
+        Single<ResultModel> single = http.execute(StarredService.class)
                 .unStar(repoId, path)
+                .flatMap(result -> AppDatabase.getInstance().direntDao()
+                        .updateStarredByPath(accountSignature, repoId, path, false)
+                        .andThen(Single.just(result)))
                 .delay(200, TimeUnit.MILLISECONDS);
         addSingleDisposable(single, new Consumer<ResultModel>() {
             @Override

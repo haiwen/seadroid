@@ -77,11 +77,13 @@ import java.util.Locale;
 @OptIn(markerClass = UnstableApi.class)
 public class PhotoFragment extends BaseFragment {
     public static final String TAG = "PhotoFragment";
+    private static final String ARG_VIEWPORT_KEY = "viewport_key";
     private FragmentPhotoViewBinding binding;
     private ViewPhotoDetailsBinding details;
     private ViewPhotoErrorBinding error;
     private String repoId, repoName, fullPath;
     private String imageUrl;
+    private String viewportKey;
     private boolean isNightMode = false;
     private boolean canScrollBottomLayout = true;
 
@@ -126,14 +128,38 @@ public class PhotoFragment extends BaseFragment {
         return parentViewModel;
     }
 
+    void setViewportKey(@Nullable String key) {
+        viewportKey = key;
+        Bundle args = getArguments();
+        if (args != null && key != null) {
+            args.putString(ARG_VIEWPORT_KEY, key);
+        }
+    }
+
+    @Nullable
+    String getViewportKey() {
+        if (viewportKey == null) {
+            Bundle args = getArguments();
+            if (args != null) {
+                viewportKey = args.getString(ARG_VIEWPORT_KEY);
+            }
+        }
+        return viewportKey;
+    }
+
+    private void syncViewportToParent() {
+        PhotoViewport current = captureViewport();
+        String key = getViewportKey();
+        if (parentViewModel != null && key != null) {
+            parentViewModel.saveViewport(key, current);
+        }
+    }
+
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
         // FragmentStateAdapter can evict this page while the carousel stays open.
-        PhotoViewport viewport = captureViewport();
-        if (viewport != null) {
-            viewport.save(outState);
-        }
+        syncViewportToParent();
     }
 
     @Override
@@ -147,12 +173,7 @@ public class PhotoFragment extends BaseFragment {
         imageUrl = args.getString("image_url");
         serverUrl = args.getString("serverUrl");
         notEdit = args.getBoolean("notEdit", true);
-        if (savedInstanceState != null && !viewportPending) {
-            PhotoViewport viewport = PhotoViewport.read(savedInstanceState);
-            if (viewport != null) {
-                restoreViewport(viewport);
-            }
-        }
+        viewportKey = args.getString(ARG_VIEWPORT_KEY, viewportKey);
 
         int currentNightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         isNightMode = currentNightMode == Configuration.UI_MODE_NIGHT_YES;
@@ -241,7 +262,10 @@ public class PhotoFragment extends BaseFragment {
 
         initPhotoView();
         if (canScrollBottomLayout) {
+            binding.bottomLayout.setVisibility(VISIBLE);
             initBottomDetailLayout();
+        } else {
+            binding.bottomLayout.setVisibility(GONE);
         }
     }
 
@@ -255,7 +279,7 @@ public class PhotoFragment extends BaseFragment {
 
     @Nullable
     PhotoViewport captureViewport() {
-        if (viewportPending || getView() == null) {
+        if (viewportPending || getView() == null || binding == null) {
             return restoredViewport;
         }
         PhotoViewport current = PhotoViewport.capture(binding.photoView, restoredViewport);
@@ -283,8 +307,16 @@ public class PhotoFragment extends BaseFragment {
         binding.photoView.setMaximumScale(3f);
         binding.photoView.setMinimumScale(1f);
         binding.photoView.setOnScaleChangeListener((scaleFactor, focusX, focusY) -> {
-            if (!viewportPending && restoredViewport != null) {
-                restoredViewport = null;
+            if (!viewportPending) {
+                if (restoredViewport != null) {
+                    restoredViewport = null;
+                }
+                float nextScale = binding.photoView.getScale() * scaleFactor;
+                String key = getViewportKey();
+                if (PhotoViewport.isDefaultScale(nextScale, binding.photoView.getMinimumScale())
+                        && parentViewModel != null && key != null) {
+                    parentViewModel.removeViewport(key);
+                }
             }
         });
         binding.photoView.setOnViewActionEndListener(new OnViewActionEndListener() {
@@ -292,7 +324,14 @@ public class PhotoFragment extends BaseFragment {
             public void onEnd() {
                 stopPlay();
 
-                onActionUp();
+                onActionEnd(false);
+            }
+
+            @Override
+            public void onCancel() {
+                stopPlay();
+
+                onActionEnd(true);
             }
         });
 
@@ -311,6 +350,11 @@ public class PhotoFragment extends BaseFragment {
             @Override
             public void onDrag(ScrollDirection direction, float dx, float dy) {
                 onPhotoViewDrag(dy);
+            }
+
+            @Override
+            public boolean onVerticalDrag(ScrollDirection direction, float dx, float dy) {
+                return onPhotoViewDrag(dy);
             }
         });
 
@@ -367,7 +411,12 @@ public class PhotoFragment extends BaseFragment {
         details.bottomScrollView.setOnViewActionEndListener(new OnViewActionEndListener() {
             @Override
             public void onEnd() {
-                onActionUp();
+                onActionEnd(false);
+            }
+
+            @Override
+            public void onCancel() {
+                onActionEnd(true);
             }
         });
 
@@ -396,18 +445,21 @@ public class PhotoFragment extends BaseFragment {
     private static final int DETAIL_ANIMATION_MS = 200;
     private boolean draggingDetails;
 
-    private void onActionUp() {
+    private void onActionEnd(boolean cancelled) {
         if (!draggingDetails) {
             return;
         }
         binding.bottomLayout.requestDisallowInterceptTouchEvent(false);
-        boolean toggle = detailDrag.shouldToggle();
+        boolean toggle = !cancelled && detailDrag != null && detailDrag.shouldToggle();
         settleDetails(toggle ? !isBottomShowing : isBottomShowing);
     }
 
-    private void onPhotoViewDrag(float dy) {
-        if (detailDrag == null || !detailDrag.drag(isBottomShowing, dy)) {
-            return;
+    private boolean onPhotoViewDrag(float dy) {
+        if (!canScrollBottomLayout || detailDrag == null) {
+            return false;
+        }
+        if (!detailDrag.drag(isBottomShowing, dy)) {
+            return draggingDetails;
         }
         if (!draggingDetails) {
             binding.photoView.animate().cancel();
@@ -418,6 +470,7 @@ public class PhotoFragment extends BaseFragment {
         binding.bottomLayout.setTranslationY(screenHeight - fraction * (screenHeight - screenHeight / 3));
         binding.photoView.setTranslationY(fraction * expandedPhotoOffset());
         updateDetailAppearance(detailDrag.appearance(isBottomShowing));
+        return true;
     }
 
     private float expandedPhotoOffset() {
@@ -426,7 +479,7 @@ public class PhotoFragment extends BaseFragment {
     }
 
     public void toggle() {
-        if (binding != null && detailDrag != null) {
+        if (binding != null && canScrollBottomLayout && detailDrag != null) {
             settleDetails(!isBottomShowing);
         }
     }
@@ -492,7 +545,7 @@ public class PhotoFragment extends BaseFragment {
         if (!TextUtils.isEmpty(imageUrl)) {
             loadUrl(imageUrl);
         } else {
-            getViewModel().loadPhoto(repoId, fullPath, retry);
+            getViewModel().loadPhoto(repoId, repoName, fullPath, retry);
         }
     }
 
@@ -627,9 +680,7 @@ public class PhotoFragment extends BaseFragment {
 
     @Override
     public void onDestroyView() {
-        if (!viewportPending && binding != null) {
-            restoredViewport = PhotoViewport.capture(binding.photoView, restoredViewport);
-        }
+        syncViewportToParent();
         releasePlayer();
         playerView = null;
         GlideApp.with(this).clear(binding.photoView);

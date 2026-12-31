@@ -13,4 +13,14 @@ public interface OnViewDragListener {
      * @param dy The change of the coordinates in the y-direction
      */
     void onDrag(ScrollDirection direction, float dx, float dy);
+
+    /**
+     * Callback for vertical edge drags that may be taken over by an outer gesture (such as the
+     * photo details sheet). Return {@code true} to lock vertical drag delivery until the touch
+     * gesture ends or is cancelled.
+     */
+    default boolean onVerticalDrag(ScrollDirection direction, float dx, float dy) {
+        onDrag(direction, dx, dy);
+        return false;
+    }
 }

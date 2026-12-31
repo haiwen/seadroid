@@ -6,6 +6,7 @@ import com.seafile.seadroid2.SeafException;
 import com.seafile.seadroid2.baseviewmodel.BaseViewModel;
 import com.seafile.seadroid2.framework.db.AppDatabase;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
+import com.seafile.seadroid2.framework.http.HttpIO;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.dirents.DeleteDirentModel;
 import com.seafile.seadroid2.framework.util.SLogs;
@@ -15,10 +16,8 @@ import java.util.List;
 
 import io.reactivex.Flowable;
 import io.reactivex.Single;
-import io.reactivex.SingleSource;
 import io.reactivex.functions.Action;
 import io.reactivex.functions.Consumer;
-import io.reactivex.functions.Function;
 
 public class DeleteDirsViewModel extends BaseViewModel {
     private final MutableLiveData<Boolean> ActionLiveData = new MutableLiveData<>();
@@ -48,13 +47,16 @@ public class DeleteDirsViewModel extends BaseViewModel {
     private void deleteDirents(List<DirentModel> dirents) {
         getRefreshLiveData().setValue(true);
 
-        Flowable<DeleteDirentModel> flowable = Flowable.fromIterable(dirents)
-                .flatMapSingle(new Function<DirentModel, SingleSource<DeleteDirentModel>>() {
-                    @Override
-                    public SingleSource<DeleteDirentModel> apply(DirentModel dirent) throws Exception {
-                        return HttpManager.getCurrentHttp().execute(DialogService.class).deleteDirent(dirent.repo_id, dirent.type, dirent.full_path);
-                    }
-                });
+        Flowable<DeleteDirentModel> flowable = Flowable.defer(() -> {
+            HttpIO http = HttpManager.getCurrentHttp();
+            String accountSignature = http.getAccount().getSignature();
+            return Flowable.fromIterable(dirents)
+                    .flatMapSingle(dirent -> http.execute(DialogService.class)
+                            .deleteDirent(dirent.repo_id, dirent.type, dirent.full_path)
+                            .flatMap(result -> AppDatabase.getInstance().direntDao()
+                                    .deleteByUidAndAccount(dirent.uid, accountSignature)
+                                    .andThen(Single.just(result))));
+        });
 
         addFlowableDisposable(flowable, new Consumer<DeleteDirentModel>() {
             @Override

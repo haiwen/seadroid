@@ -17,7 +17,10 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
     private final int itemWidth;
 
     private OnCenterItemChangedListener centerItemChangedListener;
-    private final Selection selection = new Selection();
+    // Layout, snapping and pager-driven scrolling must never select a different photo.
+    private boolean userDragging;
+    private boolean sawUserDrag;
+    private boolean userDraggedHorizontally;
     private int pendingCenter = RecyclerView.NO_POSITION;
     private final Context context;
 
@@ -66,26 +69,35 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
         super.onScrollStateChanged(state);
         if (state == RecyclerView.SCROLL_STATE_DRAGGING) {
             cancelPendingScroll();
-        }
-        if (selection.finishedDrag(state) && centerItemChangedListener != null
-                && currentCenterPosition != RecyclerView.NO_POSITION) {
-            centerItemChangedListener.onCenterItemChanged(currentCenterPosition);
+            userDragging = true;
+            sawUserDrag = true;
+        } else if (state == RecyclerView.SCROLL_STATE_SETTLING) {
+            userDragging = false;
+        } else if (state == RecyclerView.SCROLL_STATE_IDLE) {
+            userDragging = false;
+            if (!sawUserDrag) {
+                return;
+            }
+            boolean dragged = userDraggedHorizontally;
+            sawUserDrag = false;
+            userDraggedHorizontally = false;
+            if (centerItemChangedListener == null) {
+                return;
+            }
+            if (dragged) {
+                if (currentCenterPosition != RecyclerView.NO_POSITION) {
+                    centerItemChangedListener.onCenterItemChanged(currentCenterPosition);
+                }
+            } else {
+                centerItemChangedListener.onDragInterruptedWithoutScroll();
+            }
         }
     }
 
-    // Layout, snapping and pager-driven scrolling must never select a different photo.
-    static final class Selection {
-        private boolean dragging;
-
-        boolean finishedDrag(int state) {
-            if (state == RecyclerView.SCROLL_STATE_DRAGGING) {
-                dragging = true;
-            } else if (state == RecyclerView.SCROLL_STATE_IDLE && dragging) {
-                dragging = false;
-                return true;
-            }
-            return false;
-        }
+    private void resetDragTracking() {
+        userDragging = false;
+        sawUserDrag = false;
+        userDraggedHorizontally = false;
     }
 
     // Horizontal padding centers the first and last items without placeholder rows.
@@ -97,6 +109,7 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
 
     void centerOnNextLayout(int position) {
         cancelPendingScroll();
+        resetDragTracking();
         pendingCenter = position;
         requestLayout();
     }
@@ -104,6 +117,9 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
     @Override
     public int scrollHorizontallyBy(int dx, RecyclerView.Recycler recycler, RecyclerView.State state) {
         int scrolled = super.scrollHorizontallyBy(dx, recycler, state);
+        if (userDragging && scrolled != 0) {
+            userDraggedHorizontally = true;
+        }
         scaleChildren();
         return scrolled;
     }
@@ -160,6 +176,7 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
         if (recyclerView == null || position == RecyclerView.NO_POSITION) {
             return;
         }
+        resetDragTracking();
         // A fast swipe may publish several selections before the next layout.
         boolean post = scrollTarget == RecyclerView.NO_POSITION;
         scrollTarget = position;
@@ -197,6 +214,9 @@ public class CenterScaleLayoutManager extends LinearLayoutManager {
 
     public interface OnCenterItemChangedListener {
         void onCenterItemChanged(int position);
+
+        default void onDragInterruptedWithoutScroll() {
+        }
     }
 }
 
