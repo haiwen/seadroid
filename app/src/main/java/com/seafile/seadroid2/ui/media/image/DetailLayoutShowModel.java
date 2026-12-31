@@ -1,18 +1,23 @@
 package com.seafile.seadroid2.ui.media.image;
 
-import com.seafile.seadroid2.view.photoview.ScrollDirection;
 import com.seafile.seadroid2.view.photoview.ScrollStatus;
 
-public class DetailLayoutShowModel {
-    public int distance;
-    public ScrollDirection direction;
-    public ScrollStatus status;
-    public boolean isShowing;
+final class DetailLayoutShowModel {
+    final float toolbarAlpha;
+    final ScrollStatus status;
 
-    public DetailLayoutShowModel(int distance, ScrollDirection direction, ScrollStatus status, boolean isShowing) {
-        this.distance = distance;
-        this.direction = direction;
+    private DetailLayoutShowModel(float toolbarAlpha, ScrollStatus status) {
+        this.toolbarAlpha = toolbarAlpha;
         this.status = status;
-        this.isShowing = isShowing;
+    }
+
+    static DetailLayoutShowModel dragging(boolean open, float distance, float threshold) {
+        float progress = Math.min(1f, distance / threshold);
+        return new DetailLayoutShowModel(open ? progress : 1f - progress, ScrollStatus.SCROLLING);
+    }
+
+    static DetailLayoutShowModel settled(boolean open, boolean cancelled) {
+        return new DetailLayoutShowModel(open ? 0f : 1f,
+                cancelled ? ScrollStatus.CANCELLED : ScrollStatus.FINISHED);
     }
 }

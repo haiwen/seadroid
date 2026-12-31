@@ -96,7 +96,11 @@ public class DraggableScrollView extends ScrollView {
                     mDragDetector.onTouchEvent(ev);
                 }
                 if (mOnViewActionEndListener != null) {
-                    mOnViewActionEndListener.onEnd();
+                    if (ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                        mOnViewActionEndListener.onCancel();
+                    } else {
+                        mOnViewActionEndListener.onEnd();
+                    }
                 }
                 break;
         }

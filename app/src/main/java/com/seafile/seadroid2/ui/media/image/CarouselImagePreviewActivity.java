@@ -7,64 +7,65 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Bundle;
-import android.os.PersistableBundle;
 import android.text.TextUtils;
 import android.util.Pair;
 import android.util.TypedValue;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.animation.LinearInterpolator;
 
 import androidx.activity.OnBackPressedCallback;
-import androidx.activity.result.ActivityResult;
-import androidx.activity.result.ActivityResultCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.Toolbar;
-import androidx.fragment.app.Fragment;
 import androidx.lifecycle.Observer;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.viewpager2.widget.ViewPager2;
 
 import com.blankj.utilcode.util.BarUtils;
 import com.blankj.utilcode.util.CollectionUtils;
 import com.blankj.utilcode.util.NetworkUtils;
-import com.chad.library.adapter4.BaseQuickAdapter;
 import com.seafile.seadroid2.R;
+import com.seafile.seadroid2.account.Account;
 import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.compat.ContextCompatKt;
 import com.seafile.seadroid2.config.ObjKey;
-import com.seafile.seadroid2.context.CopyMoveContext;
 import com.seafile.seadroid2.databinding.ActivityCarouselImagePreviewBinding;
-import com.seafile.seadroid2.enums.ItemPositionEnum;
-import com.seafile.seadroid2.enums.OpType;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.db.entities.RepoModel;
 import com.seafile.seadroid2.framework.db.entities.StarredModel;
+import com.seafile.seadroid2.framework.glide.GlideApp;
 import com.seafile.seadroid2.framework.http.HttpManager;
 import com.seafile.seadroid2.framework.model.activities.ActivityModel;
 import com.seafile.seadroid2.framework.model.search.SearchModel;
+import com.seafile.seadroid2.framework.util.ThumbnailUtils;
 import com.seafile.seadroid2.framework.util.Toasts;
 import com.seafile.seadroid2.framework.util.Utils;
 import com.seafile.seadroid2.ui.WidgetUtils;
-import com.seafile.seadroid2.ui.adapter.ViewPager2Adapter;
 import com.seafile.seadroid2.ui.base.BaseActivityWithVM;
-import com.seafile.seadroid2.ui.dialog_fragment.CopyMoveDialogFragment;
 import com.seafile.seadroid2.ui.dialog_fragment.DeleteFileDialogFragment;
-import com.seafile.seadroid2.ui.dialog_fragment.listener.OnRefreshDataListener;
+import com.seafile.seadroid2.ui.dialog_fragment.viewmodel.CopyMoveViewModel;
 import com.seafile.seadroid2.ui.selector.OpSelectorActivity;
-import com.seafile.seadroid2.view.photoview.ScrollDirection;
 import com.seafile.seadroid2.view.photoview.ScrollStatus;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePreviewViewModel> {
     private ActivityCarouselImagePreviewBinding binding;
     private Toolbar toolbar;
-    private ViewPager2Adapter pagerAdapter;
+    private PhotoPagerAdapter<DirentModel> pagerAdapter;
     private ThumbnailAdapter thumbnailAdapter;
-    private final String KEY_CURRENT_PAGE = "current_page";
+    private static final String KEY_CURRENT_PAGE = "current_page";
+    private static final String KEY_COPY_NAME = "pending_copy_name";
+    private static final String KEY_COPY_ACCOUNT = "pending_copy_account";
+    private static final String KEY_DELETED_UIDS = "deleted_uids";
+    private static final String DELETE_RESULT = "preview_delete";
+    private String pendingCopyName;
+    private String pendingCopyAccount;
+    private int initialPage;
     public static int actionbarHeight = -1;
 
     /**
@@ -123,15 +124,38 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
     }
 
 
+    @Nullable
+    static String viewportKey(@Nullable DirentModel dirent) {
+        if (dirent == null) {
+            return null;
+        }
+        if (dirent.uid != null && !dirent.uid.isEmpty()) {
+            return dirent.uid;
+        }
+        if (dirent.repo_id != null && !dirent.repo_id.isEmpty()
+                && dirent.full_path != null && !dirent.full_path.isEmpty()) {
+            return dirent.repo_id + ":" + dirent.full_path;
+        }
+        return dirent.name;
+    }
+
     @Override
-    public void onSaveInstanceState(@NonNull Bundle outState, @NonNull PersistableBundle outPersistentState) {
-        super.onSaveInstanceState(outState, outPersistentState);
-        outState.putInt(KEY_CURRENT_PAGE, binding.pager.getCurrentItem());
-        outState.putString("repo_id", repoId);
-        outState.putString("repo_name", repoName);
-        outState.putString("parent_dir", parentDir);
-        outState.putString("name", name);
-        outState.putBoolean("load_other_images_in_same_directory", load_other_images_in_same_directory);
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(KEY_COPY_NAME, pendingCopyName);
+        outState.putString(KEY_COPY_ACCOUNT, pendingCopyAccount);
+        DirentModel selected = getSelectedDirent();
+        // A second recreation can happen before the directory has loaded.
+        outState.putString("name", selected == null ? name : selected.name);
+        outState.putInt(KEY_CURRENT_PAGE, selected == null ? initialPage : binding.pager.getCurrentItem());
+        if (pagerAdapter != null) {
+            pagerAdapter.captureAttachedViewports();
+        }
+        getViewModel().saveViewports(outState);
+        ArrayList<String> deleted = getViewModel().getDeletedUids();
+        if (!deleted.isEmpty()) {
+            outState.putStringArrayList(KEY_DELETED_UIDS, deleted);
+        }
     }
 
     public static int getActionBarSize(Context context) {
@@ -174,28 +198,65 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
     }
 
     private void registerCopyMoveLauncher() {
-        copyMoveLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), new ActivityResultCallback<ActivityResult>() {
-            @Override
-            public void onActivityResult(ActivityResult o) {
-                if (o.getResultCode() != Activity.RESULT_OK || o.getData() == null) {
-                    return;
-                }
-
-                String dstRepoId = o.getData().getStringExtra(ObjKey.REPO_ID);
-                String disRepoName = o.getData().getStringExtra(ObjKey.REPO_NAME);
-                String dstDir = o.getData().getStringExtra(ObjKey.DIR);
-
-                copyMoveContext.setDest(dstRepoId, dstDir, disRepoName);
-
-                doCopyMove();
+        // Keep an in-flight copy across rotations without resubmitting the server request.
+        CopyMoveViewModel copyModel = new ViewModelProvider(this).get(CopyMoveViewModel.class);
+        copyModel.getRefreshLiveData().observe(this, loading -> {
+            if (Boolean.TRUE.equals(loading)) {
+                showLoadingDialog(false);
+            } else {
+                dismissLoadingDialog();
             }
+        });
+        copyModel.getResultLiveData().observe(this, result -> {
+            if (result != null) {
+                copyModel.getResultLiveData().setValue(null);
+                setResult(RESULT_OK);
+                Toasts.show(R.string.copied_successfully);
+            }
+        });
+        copyModel.getSeafExceptionLiveData().observe(this, error -> {
+            if (error != null) {
+                copyModel.getSeafExceptionLiveData().setValue(null);
+                Toasts.show(error.getMessage());
+            }
+        });
+        copyMoveLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            String sourceName = pendingCopyName;
+            String sourceAccount = pendingCopyAccount;
+            pendingCopyName = null;
+            pendingCopyAccount = null;
+            Intent data = result.getData();
+            if (result.getResultCode() != Activity.RESULT_OK || data == null || TextUtils.isEmpty(sourceName)) {
+                return;
+            }
+
+            Account account = SupportAccountManager.getInstance().getCurrentAccount();
+            if (account == null || !account.getEncryptSignature().equals(sourceAccount)) {
+                Toasts.show(R.string.choose_an_account);
+                return;
+            }
+            String dstRepoId = data.getStringExtra(ObjKey.REPO_ID);
+            String dstDir = data.getStringExtra(ObjKey.DIR);
+            if (TextUtils.isEmpty(dstRepoId) || TextUtils.isEmpty(dstDir)) {
+                Toasts.show(R.string.choose_a_library);
+                return;
+            }
+            if (!NetworkUtils.isConnected()) {
+                Toasts.show(R.string.network_error);
+                return;
+            }
+
+            // The selector can return before the directory reload completes.
+            DirentModel source = new DirentModel();
+            source.name = sourceName;
+            copyModel.copy(account, dstDir, dstRepoId, data.getStringExtra(ObjKey.REPO_NAME),
+                    parentDir, repoId, repoName, CollectionUtils.newArrayList(source));
         });
     }
 
     private void checkBack() {
         PhotoFragment photoFragment = getCurrentPhotoFragment();
         if (photoFragment != null && photoFragment.isBottomShowing()) {
-            alphaBar(1f);
             photoFragment.toggle();
             return;
         }
@@ -207,36 +268,28 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
 
 
     private void initParams(Bundle savedInstanceState) {
-        if (savedInstanceState != null) {
-            int currentPage = savedInstanceState.getInt(KEY_CURRENT_PAGE, 0);
-            binding.pager.setCurrentItem(currentPage, false);
-
-            repoId = savedInstanceState.getString("repo_id");
-            repoName = savedInstanceState.getString("repo_name");
-            parentDir = savedInstanceState.getString("parent_dir");
-            name = savedInstanceState.getString("name");
-
-            load_other_images_in_same_directory = savedInstanceState.getBoolean("load_other_images_in_same_directory", false);
-        } else {
-            Intent intent = getIntent();
-            if (intent == null) {
-                throw new RuntimeException("intent is null");
-            }
-
-            repoId = intent.getStringExtra("repo_id");
-            if (TextUtils.isEmpty(repoId)) {
-                throw new RuntimeException("repoId is empty");
-            }
-
-
-            repoName = intent.getStringExtra("repo_name");
-            parentDir = intent.getStringExtra("parent_dir");
-            name = intent.getStringExtra("name");
-
-            load_other_images_in_same_directory = intent.getBooleanExtra("load_other_images_in_same_directory", false);
+        Intent intent = getIntent();
+        repoId = intent.getStringExtra("repo_id");
+        if (TextUtils.isEmpty(repoId)) {
+            throw new RuntimeException("repoId is empty");
         }
 
+        repoName = intent.getStringExtra("repo_name");
+        parentDir = intent.getStringExtra("parent_dir");
+        name = intent.getStringExtra("name");
+        load_other_images_in_same_directory = intent.getBooleanExtra("load_other_images_in_same_directory", false);
+        if (savedInstanceState != null) {
+            name = savedInstanceState.getString("name", name);
+            initialPage = savedInstanceState.getInt(KEY_CURRENT_PAGE, 0);
+            getViewModel().restoreViewports(savedInstanceState);
+            getViewModel().restoreDeletedUids(savedInstanceState.getStringArrayList(KEY_DELETED_UIDS));
+            pendingCopyName = savedInstanceState.getString(KEY_COPY_NAME);
+            pendingCopyAccount = savedInstanceState.getString(KEY_COPY_ACCOUNT);
 
+            PhotoPagerAdapter.removeRestoredPhotos(getSupportFragmentManager());
+            // Avoid submitting the retained list and then inserting the reloaded list again.
+            getViewModel().getRepoAndListLiveData().setValue(null);
+        }
     }
 
     private void initStatusBar() {
@@ -309,16 +362,18 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             }
         });
 
-        getViewModel().getStarredLiveData().observe(this, new Observer<Boolean>() {
-            @Override
-            public void onChanged(Boolean aBoolean) {
-//                Toasts.show(aBoolean ? R.string.star_file_succeed : R.string.star_file_failed);
-
-                int index = binding.pager.getCurrentItem();
-                thumbnailAdapter.getItems().get(index + 1).starred = aBoolean;
-
-                notifyCurrentStarredStatus();
+        getSupportFragmentManager().setFragmentResultListener(DELETE_RESULT, this, (key, result) -> {
+            String uid = result.getString(DeleteFileDialogFragment.DELETED_UID);
+            if (!TextUtils.isEmpty(uid)) {
+                onImageDeleted(uid);
             }
+        });
+
+        getViewModel().getStarredLiveData().observe(this, result -> {
+            if (pagerAdapter != null) {
+                result.applyTo(pagerAdapter.pages());
+            }
+            notifyCurrentStarredStatus();
         });
 
         getViewModel().getScrolling().observe(this, new Observer<DetailLayoutShowModel>() {
@@ -328,60 +383,47 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             }
         });
 
-        getViewModel().getTapLiveData().observe(this, new Observer<Integer>() {
-            @Override
-            public void onChanged(Integer integer) {
-                hideOrShowToolbar();
-            }
-        });
+        getViewModel().getToolbarVisible().observe(this, this::hideOrShowToolbar);
     }
 
     private void initPager() {
-        pagerAdapter = new ViewPager2Adapter(this);
-        binding.pager.setOffscreenPageLimit(7);
-        binding.pager.setAdapter(pagerAdapter);
+        // FragmentStateAdapter otherwise parcels the state of every previously visited page.
+        binding.pager.setSaveEnabled(false);
+        binding.pager.setOffscreenPageLimit(1);
         binding.pager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
             @Override
             public void onPageSelected(int position) {
                 super.onPageSelected(position);
-                if (whoControlSwipe == 1) {
-                    whoControlSwipe = -1;
-                    return;
+                updateCurrentPage();
+                if (!suppressThumbnailScroll) {
+                    getCenterScaleLayoutManager().scrollToPositionWithCenter(position);
                 }
-
-                if (toolbar != null) {
-                    toolbar.setTitle(thumbnailAdapter.getItems().get(position + 1).name);
-                }
-
-                whoControlSwipe = 0;
-                animateToolbar();
-                notifyCurrentStarredStatus();
-                getCenterScaleLayoutManager().scrollToPositionWithCenter(position + 1);
             }
         });
         setPagerColor(!isNightMode);
     }
 
-    /**
-     * 0: pager
-     * 1: thumbnailRecyclerView
-     */
-    private int whoControlSwipe = -1;
+    private boolean suppressThumbnailScroll;
+
+    private void updateCurrentPage() {
+        DirentModel selected = getSelectedDirent();
+        if (selected == null) {
+            return;
+        }
+        toolbar.setTitle(selected.name);
+        animateToolbar();
+        notifyCurrentStarredStatus();
+    }
 
     private void initThumbnailList() {
-        thumbnailAdapter = new ThumbnailAdapter(this, getServerUrl());
-        thumbnailAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener<DirentModel>() {
-            @Override
-            public void onClick(@NonNull BaseQuickAdapter<DirentModel, ?> baseQuickAdapter, @NonNull View view, int i) {
-                int curPosition = binding.pager.getCurrentItem();
-                if (curPosition + 1 == i) {
-                    return;
-                }
-                getCenterScaleLayoutManager().scrollToPositionWithCenter(i);
+        // The selected photo is the only scroll anchor across configuration changes.
+        binding.thumbnailRecyclerView.setSaveEnabled(false);
+        binding.thumbnailRecyclerView.addOnLayoutChangeListener((view, left, top, right, bottom,
+                                                                oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft) {
+                getCenterScaleLayoutManager().resizeStrip(view, binding.pager.getCurrentItem());
             }
         });
-        binding.thumbnailRecyclerView.setAdapter(thumbnailAdapter);
-
         binding.thumbnailRecyclerView.setLayoutManager(getCenterScaleLayoutManager());
 
         CenterSnapHelper snapHelper = new CenterSnapHelper();
@@ -396,16 +438,25 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             decorationManager = new CenterScaleLayoutManager(this);
             decorationManager.setOnCenterItemChangedListener(new CenterScaleLayoutManager.OnCenterItemChangedListener() {
                 @Override
-                public void onCenterItemChanged(int position) {
-                    if (whoControlSwipe == 0) {
-                        whoControlSwipe = -1;
+                public void onCenterItemChanged(int page) {
+                    if (pagerAdapter == null || page < 0 || page >= pagerAdapter.getItemCount()
+                            || page == binding.pager.getCurrentItem()) {
                         return;
                     }
+                    suppressThumbnailScroll = true;
+                    try {
+                        binding.pager.setCurrentItem(page, false);
+                    } finally {
+                        suppressThumbnailScroll = false;
+                    }
+                }
 
-                    whoControlSwipe = 1;
-                    animateToolbar();
-                    notifyCurrentStarredStatus();
-                    binding.pager.setCurrentItem(position - 1, false);
+                @Override
+                public void onDragInterruptedWithoutScroll() {
+                    if (pagerAdapter == null || pagerAdapter.getItemCount() == 0) {
+                        return;
+                    }
+                    getCenterScaleLayoutManager().scrollToPositionWithCenter(binding.pager.getCurrentItem());
                 }
             });
         }
@@ -426,32 +477,37 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             binding.galleryDeletePhoto.setVisibility(View.GONE);
         }
 
-        List<DirentModel> direntList = pair.second;
-        if (CollectionUtils.isEmpty(direntList)) {
+        if (CollectionUtils.isEmpty(pair.second)) {
             return;
         }
-
-        //
-        List<Fragment> fragments = new ArrayList<>();
-        for (DirentModel direntModel : direntList) {
-            PhotoFragment photoFragment = PhotoFragment.newInstance(getServerUrl(), direntModel);
-            fragments.add(photoFragment);
+        List<DirentModel> direntList = new ArrayList<>(pair.second);
+        direntList.removeIf(getViewModel()::isDeleted);
+        if (direntList.isEmpty()) {
+            finish();
+            return;
         }
+        getViewModel().applyStarredStates(direntList);
 
-        pagerAdapter.addFragments(fragments);
-        pagerAdapter.notifyItemRangeInserted(0, direntList.size());
+        int page = resolvePage(direntList, name, initialPage);
+        String serverUrl = getServerUrl();
+        pagerAdapter = new PhotoPagerAdapter<>(this, direntList,
+                image -> PhotoFragment.newInstance(serverUrl, image),
+                (id, image) -> viewportKey(image),
+                getViewModel());
 
-        List<DirentModel> newList = new ArrayList<>();
+        thumbnailAdapter = new ThumbnailAdapter(pagerAdapter.pages(), GlideApp.with(this),
+                ThumbnailUtils.forPreview(serverUrl, SupportAccountManager.getInstance().getCurrentServerInfo()),
+                position -> binding.pager.setCurrentItem(position, false));
+        binding.thumbnailRecyclerView.setAdapter(thumbnailAdapter);
 
-        //notice:Placeholder item
-        //There may be a more elegant way to do this, but this is the simplest
-        newList.add(new DirentModel(ItemPositionEnum.START));
-        newList.addAll(direntList);
-        //Placeholder item
-        newList.add(new DirentModel(ItemPositionEnum.END));
-        thumbnailAdapter.notify(newList);
-
-        navToSelectedPage();
+        suppressThumbnailScroll = true;
+        try {
+            binding.pager.setAdapter(pagerAdapter);
+            binding.pager.setCurrentItem(page, false);
+        } finally {
+            suppressThumbnailScroll = false;
+        }
+        getCenterScaleLayoutManager().centerOnNextLayout(page);
     }
 
     private String server_url;
@@ -470,24 +526,10 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         return server_url;
     }
 
-    private final float fraction = 0.02f;
+    private ValueAnimator toolbarAnimator;
 
     private PhotoFragment getCurrentPhotoFragment() {
-        if (pagerAdapter.getFragments().isEmpty()) {
-            return null;
-        }
-
-        int i = binding.pager.getCurrentItem();
-        if (i >= pagerAdapter.getFragments().size()) {
-            return null;
-        }
-
-        return (PhotoFragment) pagerAdapter.getFragments().get(i);
-    }
-
-    private PhotoFragment getSpecialPhotoFragment(int position) {
-        int i = binding.pager.getCurrentItem();
-        return (PhotoFragment) pagerAdapter.getFragments().get(position);
+        return pagerAdapter == null ? null : pagerAdapter.attachedPhoto(binding.pager.getCurrentItem());
     }
 
     private void toggleChildFragmentDetailLayout() {
@@ -496,53 +538,20 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             return;
         }
 
-        if (photoFragment.isBottomShowing()) {
-//            binding.galleryDetail.setImageResource(R.drawable.icon_info);
-            alphaBar(1f);
-        } else {
-//            binding.galleryDetail.setImageResource(R.drawable.icon_info);
-            alphaBar(0f);
-        }
-
         photoFragment.toggle();
     }
 
-    private void gradientLayout(DetailLayoutShowModel showModel) {
-        ScrollDirection direction = showModel.direction;
-        int totalDistance = showModel.distance;
-        ScrollStatus scrollStatus = showModel.status;
-        boolean isDetailShowing = showModel.isShowing;
-
-        if (scrollStatus == ScrollStatus.CANCELLED) {
-            animateToolbar(!isDetailShowing);
+    private void gradientLayout(DetailLayoutShowModel model) {
+        // A retained ViewModel can replay a gesture from the previous activity.
+        if (pagerAdapter == null || !isActionBarVisible) {
             return;
         }
-
-        if (scrollStatus == ScrollStatus.FINISHED) {
-            alphaBar(isDetailShowing ? 1f : 0f);
-            return;
+        if (model.status == ScrollStatus.CANCELLED) {
+            animateToolbar(model.toolbarAlpha == 1f);
+        } else {
+            cancelToolbarAnimation();
+            alphaBar(model.toolbarAlpha);
         }
-
-        if (!isActionBarVisible) {
-            return;
-        }
-
-        float a = getToolbarAlpha();
-        if (direction == ScrollDirection.DOWN) {
-            //0 - 1
-            a += fraction;
-        } else if (direction == ScrollDirection.UP) {
-            //1 - 0
-            a -= fraction;
-        }
-
-        if (a > 1) {
-            a = 1;
-        } else if (a < 0) {
-            a = 0;
-        }
-
-        alphaBar(a);
     }
 
     private float getToolbarAlpha() {
@@ -614,55 +623,41 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
      *
      */
     private void animateToolbar() {
-        if (!isActionBarVisible) {
-            return;
-        }
-
-        int position = binding.pager.getCurrentItem();
-        PhotoFragment photoFragment = getSpecialPhotoFragment(position);
-        if (photoFragment == null) {
-            return;
-        }
-        boolean isDetailShowing = photoFragment.isBottomShowing();
-        float currentToolbarAlpha = getToolbarAlpha();
-        if (currentToolbarAlpha == 0f) {
-            if (isDetailShowing) {
-                //do nothing
-            } else {
-                animateToolbar(true);
-            }
-        } else if (currentToolbarAlpha == 1f) {
-            if (isDetailShowing) {
-                animateToolbar(false);
-            } else {
-                //do nothing
-            }
+        if (isActionBarVisible) {
+            PhotoFragment photo = getCurrentPhotoFragment();
+            animateToolbar(photo == null || !photo.isBottomShowing());
         }
     }
 
     private void animateToolbar(boolean showToolbar) {
-        float tlba = getToolbarAlpha();
-        ValueAnimator animator = ValueAnimator.ofFloat(tlba, showToolbar ? 1f : 0f);
-        animator.setDuration(200);
-        animator.setInterpolator(new LinearInterpolator());
-        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(@NonNull ValueAnimator animation) {
-                float a = (float) animation.getAnimatedValue();
-                alphaBar(a);
-            }
-        });
-        animator.start();
+        cancelToolbarAnimation();
+        float target = showToolbar ? 1f : 0f;
+        if (getToolbarAlpha() == target) {
+            return;
+        }
+        toolbarAnimator = ValueAnimator.ofFloat(getToolbarAlpha(), target);
+        toolbarAnimator.setDuration(200);
+        toolbarAnimator.setInterpolator(new LinearInterpolator());
+        toolbarAnimator.addUpdateListener(animation -> alphaBar((float) animation.getAnimatedValue()));
+        toolbarAnimator.start();
     }
 
+    private void cancelToolbarAnimation() {
+        if (toolbarAnimator != null) {
+            toolbarAnimator.cancel();
+            toolbarAnimator = null;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        cancelToolbarAnimation();
+        super.onDestroy();
+    }
 
     // on tap
-    private void hideOrShowToolbar() {
-        isActionBarVisible = !isActionBarVisible;
-        hideOrShowToolbar(isActionBarVisible);
-    }
-
     private void hideOrShowToolbar(boolean visible) {
+        isActionBarVisible = visible;
         binding.galleryToolBar.setVisibility(visible ? View.VISIBLE : View.GONE);
         binding.thumbnailRecyclerView.setVisibility(visible ? View.VISIBLE : View.GONE);
         binding.toolbarActionbar.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
@@ -690,25 +685,15 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
     }
 
 
-    /**
-     * Dynamically navigate to the starting page index selected by user
-     * by default the starting page index is 0
-     */
-    private void navToSelectedPage() {
-        int size = thumbnailAdapter.getItems().size();
-        int index = -1;
-
-        for (int i = 0; i < size; i++) {
-            if (TextUtils.equals(thumbnailAdapter.getItems().get(i).name, name)) {
-                index = i;
-                break;
+    static int resolvePage(List<DirentModel> images, String name, int previousPage) {
+        for (int i = 0; i < images.size(); i++) {
+            if (Objects.equals(images.get(i).name, name)) {
+                return i;
             }
         }
 
-        if (index != -1) {
-            binding.pager.setCurrentItem(index - 1, false);
-            getCenterScaleLayoutManager().scrollToPositionWithCenter(index);
-        }
+        // The selected image may have been removed while the activity was stopped.
+        return Math.max(0, Math.min(previousPage, images.size() - 1));
     }
 
     private void notifyCurrentStarredStatus() {
@@ -726,17 +711,11 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
 
 
     private DirentModel getSelectedDirent() {
-        List<DirentModel> direntList = thumbnailAdapter.getItems();
-        if (CollectionUtils.isEmpty(direntList)) {
-            return null;
-        }
-
         int index = binding.pager.getCurrentItem();
-        if (index > direntList.size() - 2) {
+        if (pagerAdapter == null || index >= pagerAdapter.getItemCount()) {
             return null;
         }
-
-        return direntList.get(index + 1);
+        return pagerAdapter.pages().get(index);
     }
 
     private void deleteFile() {
@@ -745,28 +724,36 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
             return;
         }
 
-        DeleteFileDialogFragment dialogFragment = DeleteFileDialogFragment.newInstance(CollectionUtils.newArrayList(direntModel.uid));
-        dialogFragment.setRefreshListener(new OnRefreshDataListener() {
-            @Override
-            public void onActionStatus(boolean isDone) {
-                if (!isDone) {
-                    return;
-                }
+        DeleteFileDialogFragment.newInstance(direntModel.uid, DELETE_RESULT)
+                .show(getSupportFragmentManager(), DeleteFileDialogFragment.class.getSimpleName());
+    }
 
-                setResult(RESULT_OK);
-
-                if (thumbnailAdapter.getItems().size() == 3) {
-                    finish();
-                    return;
-                }
-
-                int currentPosition = binding.pager.getCurrentItem();
-                thumbnailAdapter.removeAt(currentPosition + 1);
-
-                pagerAdapter.removeFragment(currentPosition);
+    private void onImageDeleted(String uid) {
+        setResult(RESULT_OK);
+        // The result can precede the asynchronous directory reload after recreation.
+        getViewModel().markDeleted(uid);
+        getViewModel().removeViewport(uid);
+        if (pagerAdapter == null) {
+            return;
+        }
+        List<DirentModel> items = pagerAdapter.pages();
+        for (int i = 0; i < items.size(); i++) {
+            if (!uid.equals(items.get(i).uid)) {
+                continue;
             }
-        });
-        dialogFragment.show(getSupportFragmentManager(), DeleteFileDialogFragment.class.getSimpleName());
+            if (pagerAdapter.getItemCount() == 1) {
+                finish();
+                return;
+            }
+            int current = binding.pager.getCurrentItem();
+            pagerAdapter.removeImage(i);
+            thumbnailAdapter.notifyItemRemoved(i);
+            int page = Math.min(i < current ? current - 1 : current, pagerAdapter.getItemCount() - 1);
+            binding.pager.setCurrentItem(page, false);
+            updateCurrentPage();
+            getCenterScaleLayoutManager().centerOnNextLayout(page);
+            return;
+        }
     }
 
     private void starFile() {
@@ -796,51 +783,17 @@ public class CarouselImagePreviewActivity extends BaseActivityWithVM<ImagePrevie
         WidgetUtils.showCreateShareLinkDialog(this, getSupportFragmentManager(), direntModel, false);
     }
 
-    private CopyMoveContext copyMoveContext = null;
-
     private void copy() {
-        DirentModel direntModel = getSelectedDirent();
-        if (direntModel == null) {
+        DirentModel selected = getSelectedDirent();
+        Account account = SupportAccountManager.getInstance().getCurrentAccount();
+        if (selected == null || account == null) {
             return;
         }
 
-        chooseCopyMoveDest(direntModel);
-    }
-
-    /**
-     * Choose copy/move destination for multiple files
-     */
-    private void chooseCopyMoveDest(DirentModel direntModel) {
-        copyMoveContext = new CopyMoveContext(repoId, repoName, parentDir, CollectionUtils.newArrayList(direntModel), OpType.COPY);
-
-        Intent intent = OpSelectorActivity.getCurrentAccountIntent(this, direntModel.repo_id, direntModel.parent_dir, direntModel.name, OpSelectorActivity.OpSelectorType.COPY);
+        pendingCopyName = selected.name;
+        pendingCopyAccount = account.getEncryptSignature();
+        Intent intent = OpSelectorActivity.getCurrentAccountIntent(this, selected.repo_id,
+                selected.parent_dir, selected.name, OpSelectorActivity.OpSelectorType.COPY);
         copyMoveLauncher.launch(intent);
     }
-
-    private void doCopyMove() {
-        if (copyMoveContext == null) {
-            return;
-        }
-
-        if (!copyMoveContext.checkCopyMoveToSubfolder()) {
-            Toasts.show(copyMoveContext.isCopy()
-                    ? R.string.cannot_copy_folder_to_subfolder
-                    : R.string.cannot_move_folder_to_subfolder);
-            return;
-        }
-
-        CopyMoveDialogFragment dialogFragment = CopyMoveDialogFragment.newInstance();
-        dialogFragment.initData(copyMoveContext);
-        dialogFragment.setRefreshListener(new OnRefreshDataListener() {
-            @Override
-            public void onActionStatus(boolean isDone) {
-                if (isDone) {
-                    setResult(RESULT_OK);
-                    Toasts.show(copyMoveContext.isCopy() ? R.string.copied_successfully : R.string.moved_successfully);
-                }
-            }
-        });
-        dialogFragment.show(getSupportFragmentManager(), CopyMoveDialogFragment.class.getSimpleName());
-    }
-
 }

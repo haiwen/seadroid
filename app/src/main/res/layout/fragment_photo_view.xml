@@ -10,14 +10,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <androidx.media3.ui.PlayerView
-            android:id="@+id/player_view"
+        <ViewStub
+            android:id="@+id/player_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/window_background_color"
-            android:visibility="gone"
-            app:shutter_background_color="@color/window_background_color"
-            app:use_controller="false" />
+            android:layout="@layout/view_motion_photo_player" />
 
         <com.seafile.seadroid2.view.photoview.PhotoView
             android:id="@+id/photo_view"
@@ -72,27 +69,11 @@
             android:visibility="gone" />
 
 
-        <LinearLayout
-            android:id="@+id/error_view"
+        <ViewStub
+            android:id="@+id/error_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <ImageView
-                android:id="@+id/img"
-                android:layout_width="128dp"
-                android:layout_height="128dp"
-                android:src="@drawable/error_img" />
-
-            <TextView
-                android:id="@+id/desc"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_horizontal"
-                android:text="@string/error_image_load" />
-        </LinearLayout>
+            android:layout="@layout/view_photo_error" />
 
     </FrameLayout>
 
@@ -100,71 +81,14 @@
         android:id="@+id/bottom_layout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bar_background_color">
+        android:background="@color/bar_background_color"
+        android:visibility="gone">
 
-        <LinearLayout
-            android:id="@+id/bottom_error_view"
+        <ViewStub
+            android:id="@+id/detail_stub"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/bottom_error_desc"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_horizontal"
-                android:text="@string/error_image_load" />
-        </LinearLayout>
-
-        <com.seafile.seadroid2.view.DraggableScrollView
-            android:id="@+id/bottom_scroll_view"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent">
-
-            <LinearLayout
-                android:id="@+id/bottom_details_container"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="vertical"
-                android:paddingHorizontal="16dp"
-                android:paddingTop="8dp"
-                android:paddingBottom="128dp"
-                android:visibility="visible">
-
-                <LinearLayout
-                    android:id="@+id/profile_actionbar_container"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
-                    android:gravity="end"
-                    android:visibility="invisible"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/edit"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:foreground="@drawable/ripple_icon_large"
-                        android:gravity="center"
-                        android:padding="4dp"
-                        android:text="@string/edit"
-                        android:textColor="@color/blue_900"
-                        android:textSize="16sp" />
-
-                </LinearLayout>
-            </LinearLayout>
-
-        </com.seafile.seadroid2.view.DraggableScrollView>
-
-        <ProgressBar
-            android:id="@+id/bottom_progress_bar"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_gravity="center"
-            android:visibility="visible" />
+            android:layout="@layout/view_photo_details" />
 
     </FrameLayout>
 

@@ -65,5 +65,6 @@ build_count.txt
 .transifexrc
 CLAUDE.md
 /app/src/test
+/app/src/androidTest
 # Legacy Proguard output
 **/proguard/

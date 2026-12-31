@@ -111,6 +111,12 @@ The following commands are executed from the repository root and require satisfy
 - Add or update focused regression tests for changed behavior and bug fixes. Keep tests deterministic, avoid arbitrary sleeps and real network dependencies, and cover relevant failure, cancellation, and boundary cases.
 - Apply these standards to new or modified code; do not bulk-rewrite unrelated legacy or third-party code solely for compliance.
 
+### Testing
+
+- Never add test code, test-only logic, or test annotations (such as `@VisibleForTesting`) to production or functional classes (e.g., under `app/src/main`).
+- Place all tests (including unit tests and instrumented tests) exclusively in the corresponding `src/test` or `src/androidTest` directories (`app/src/test` or `app/src/androidTest` in this project).
+- Keep all additions and modifications under `src/test` and `src/androidTest` local-only under Git ignore rules; never commit them to the Git repository, and do not use `git add -f` to force-stage them.
+
 ## Code Modification Conventions
 
 ### Style and Architecture
@@ -163,6 +169,7 @@ bash script/verify_motion_photo.sh "/path/to/photo.jpg" -n
 ## Repository Hygiene and Delivery
 
 - Do not commit `local.properties`, `app/key.properties`, keystores, tokens, or other local credentials; do not remove corresponding ignore rules for build convenience.
+- Do not stage or commit any additions or modifications under `app/src/test` or `app/src/androidTest` (including via `git add -f`); keep all test changes local under Git ignore rules as described under Testing.
 - Generated content that should not be manually modified or included in routine patches includes: `.gradle/`, `.kotlin/`, `app/build/`, `app/.cxx/`, `app/release/`, `build_count.txt`, and third-party build caches.
 - Prebuilt `.so` files, third-party source code, and licenses should only be modified when a task explicitly involves native dependencies; check `THIRD_PARTY_LICENSE.md` when altering dependencies.
 - Inspect diffs before delivering to ensure no unintended generated files, sensitive information, unnecessary reformatting, or overwritten user changes exist.

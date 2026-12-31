@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class DeleteFileDialogFragment extends RequestCustomDialogFragmentWithVM<DeleteDirsViewModel> {
+    private static final String RESULT_KEY = "delete_result_key";
+    public static final String DELETED_UID = "deleted_uid";
     private List<String> dirents;
     private boolean isDir = false;
 
@@ -27,6 +29,12 @@ public class DeleteFileDialogFragment extends RequestCustomDialogFragmentWithVM<
         Bundle bundle = new Bundle();
         bundle.putStringArrayList("dirent_ids", new ArrayList<>(direntIds));
         fragment.setArguments(bundle);
+        return fragment;
+    }
+
+    public static DeleteFileDialogFragment newInstance(String uid, String resultKey) {
+        DeleteFileDialogFragment fragment = newInstance(CollectionUtils.newArrayList(uid));
+        fragment.requireArguments().putString(RESULT_KEY, resultKey);
         return fragment;
     }
 
@@ -81,6 +89,12 @@ public class DeleteFileDialogFragment extends RequestCustomDialogFragmentWithVM<
         getViewModel().getActionLiveData().observe(this, new Observer<Boolean>() {
             @Override
             public void onChanged(Boolean aBoolean) {
+                String key = requireArguments().getString(RESULT_KEY);
+                if (key != null && Boolean.TRUE.equals(aBoolean) && !CollectionUtils.isEmpty(dirents)) {
+                    Bundle result = new Bundle();
+                    result.putString(DELETED_UID, dirents.get(0));
+                    getParentFragmentManager().setFragmentResult(key, result);
+                }
                 refreshData();
 
                 dismiss();

@@ -3,9 +3,13 @@ package com.seafile.seadroid2.framework.util;
 import android.net.Uri;
 import android.text.TextUtils;
 
+import androidx.annotation.Nullable;
+
 import com.seafile.seadroid2.account.SupportAccountManager;
 import com.seafile.seadroid2.framework.db.entities.DirentModel;
 import com.seafile.seadroid2.framework.model.ServerInfo;
+
+import java.util.function.Function;
 
 public class ThumbnailUtils {
     private static final int DEFAULT_THUMBNAIL_SIZE = 256;
@@ -27,18 +31,34 @@ public class ThumbnailUtils {
             return null;
         }
 
+        ServerInfo info = SupportAccountManager.getInstance().getCurrentServerInfo();
+        return buildUrl(serverUrl, repoId, fullPathName, supportsNewThumbnailApi(info));
+    }
+
+    // Resolve the account's API version once for a single directory preview.
+    public static Function<DirentModel, String> forPreview(String serverUrl, @Nullable ServerInfo info) {
+        boolean modern = supportsNewThumbnailApi(info);
+        return model -> {
+            String path = model.getFullName();
+            if (TextUtils.isEmpty(serverUrl) || TextUtils.isEmpty(model.repo_id) || TextUtils.isEmpty(path)) {
+                return null;
+            }
+            return buildUrl(serverUrl, model.repo_id, path, modern);
+        };
+    }
+
+    private static String buildUrl(String serverUrl, String repoId, String fullPathName, boolean modern) {
         if (!serverUrl.endsWith("/")) {
             serverUrl = serverUrl + "/";
         }
 
         String encodedPath = Uri.encode(fullPathName);
-        return supportsNewThumbnailApi()
+        return modern
                 ? getNewThumbnailUrl(serverUrl, repoId, encodedPath)
                 : getOldThumbnailUrl(serverUrl, repoId, encodedPath);
     }
 
-    private static boolean supportsNewThumbnailApi() {
-        ServerInfo serverInfo = SupportAccountManager.getInstance().getCurrentServerInfo();
+    private static boolean supportsNewThumbnailApi(@Nullable ServerInfo serverInfo) {
         return serverInfo != null && Utils.compareVersion(serverInfo.getVersion(), NEW_THUMBNAIL_API_VERSION) >= 0;
     }
 
